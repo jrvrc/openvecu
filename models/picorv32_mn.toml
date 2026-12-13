@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# PicoRV32 mnemonic timing description (stable entry point).
+extends = "soc/picorv32_mn.toml"

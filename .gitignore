@@ -1,0 +1,37 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+build-qemu/
+qemu-*/
+qemu-*.tar.xz
+picorv32/
+ibex/
+venv/
+.work/
+datasheets/*.txt
+datasheets/*.pdf
+*.verbatim.toml
+*.verbatim.md
+ibex_sim/src/
+ibex_sim/*.vc
+ibex_sim/obj_*/
+ibex_sim/tb_ibex_*
+rtl/obj_dir/
+rtl/tb_picorv32
+plugin/*.so
+silkit/build/
+silkit/run/
+*.jsonl
+fw/*.elf
+fw/*.bin
+fw/*.dis
+fw/*.map
+models/*.tm
+__pycache__/
+cosim/build/
+cosim/build.configure.log
+cosim/build.build.log
+fw_rp/*.elf
+fw_rp/*.map
+!patches/qemu-11.1.4/
+!patches/qemu-11.1.4/*.patch
+*.sock

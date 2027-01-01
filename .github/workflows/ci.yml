@@ -1,5 +1,8 @@
 # Copyright (c) 2026 jrvrc
 # SPDX-License-Identifier: Apache-2.0
+#
+# Fast, container-free checks only: this workflow does not build or test the
+# Containerfile; see README.md and docs/validation.md for the image status.
 name: fast-checks
 
 on:

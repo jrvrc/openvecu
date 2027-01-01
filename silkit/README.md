@@ -1,3 +1,5 @@
+<!-- Copyright (c) 2026 jrvrc -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # SIL Kit bridge: stock QEMU + any SystemC TLM model
 
 This directory connects a normal QEMU (with `plugin/libcyclemodel.so`) to a

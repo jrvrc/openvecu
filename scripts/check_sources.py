@@ -5,8 +5,8 @@
 
 usage: check_sources.py model.toml datasheet.txt
 
-Two forms of evidence in a `source` string (of a rule, [[param]], [[pair]] or
-`default_source`) are checked:
+Two forms of evidence in a `source` / `sources` string (of a rule, [[param]],
+[[pair]], [[memory]] or fetch/bus table, and `default_source`) are checked:
 
 1. Verbatim quotations in single or double quotes: every piece must occur in the
    datasheet text (case-insensitive, whitespace collapsed; "..." splits a quotation
@@ -65,14 +65,31 @@ def page_hashes(page_text):
     return out
 
 
+def entries_of(label, e, assumed_default=False, require_name=True):
+    out = []
+    assumed = e.get("assumed", assumed_default) if isinstance(e, dict) else assumed_default
+    if isinstance(e, dict):
+        if "source" in e:
+            out.append((label, e["source"], assumed))
+        srcs = e.get("sources")
+        if isinstance(srcs, list):
+            for i, s in enumerate(srcs):
+                out.append((f"{label}[sources {i}]", s, assumed))
+    return out
+
+
 def collect_entries(model):
     entries = []
     if "default_source" in model:
         entries.append(("default", model["default_source"], model.get("default_assumed", False)))
-    for kind in ("param", "rule", "pair"):
-        for e in model.get(kind, []):
-            if "source" in e:
-                entries.append((f"{kind} {e.get('name', '?')}", e["source"], e.get("assumed", False)))
+    for kind in ("param", "rule", "pair", "memory"):
+        for idx, e in enumerate(model.get(kind, [])):
+            name = e.get("name", f"#{idx}") if isinstance(e, dict) else f"#{idx}"
+            entries.extend(entries_of(f"{kind} {name}", e))
+    for section in ("fetch", "bus"):
+        e = model.get(section)
+        if isinstance(e, dict):
+            entries.extend(entries_of(section, e))
     return entries
 
 
@@ -89,6 +106,8 @@ def main():
     unevidenced = []
     entries = collect_entries(model)
     for label, source, assumed in entries:
+        if not isinstance(source, str):
+            continue
         refs = REF_RE.findall(source)
         stripped = REF_RE.sub("", source)
         frags = [a or b for a, b in QUOTE_RE.findall(stripped)]

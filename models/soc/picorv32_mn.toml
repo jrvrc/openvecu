@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# PicoRV32 mnemonic SoC overlay: extends the core timing description with the memory map.
+extends = "../core/picorv32_mn.toml"
+
+[[memory]]
+name = "ram"
+base = 0x80000000
+size = 0x100000
+width_bits = 32
+fetch_ws = 0
+data_ws = 0
+prefetch = true
+assumed = true
+source = "assumed: Verilator/QEMU bench RAM window; wait= CLI or a board overlay overrides the zero-wait defaults"

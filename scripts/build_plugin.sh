@@ -15,7 +15,7 @@ LIBS="$(pkg-config --libs glib-2.0)"
 
 SILKIT_CFLAGS=""
 SILKIT_LIBS=""
-if [ -n "${SILKIT_ROOT:-}" ]; then
+if [ -n "${SILKIT_ROOT:-}" ] && [ -d "$SILKIT_ROOT/include/silkit" ]; then
     SILKIT_CFLAGS="-I$SILKIT_ROOT/include"
     SILKIT_LIBS="-L$SILKIT_ROOT/lib -L$SILKIT_ROOT/lib64 -Wl,-rpath,$SILKIT_ROOT/lib -Wl,-rpath,$SILKIT_ROOT/lib64 -lSilKit"
 elif pkg-config --exists silkit 2> /dev/null; then

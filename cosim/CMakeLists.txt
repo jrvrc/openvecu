@@ -1,0 +1,77 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.16)
+project(cyclemodel_cosim LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Standalone Apache-2.0 Remote-Port peer: always built, no SystemC needed.
+add_executable(rp_peer rp_peer.c)
+target_include_directories(rp_peer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(rp_peer PRIVATE -O2 -Wall -Wextra)
+
+# Optional SystemC/TLM-2.0 peer (guarded; CI still runs with rp_peer only).
+set(SYSTEMC_TARGET "")
+if(TARGET SystemC::systemc)
+    set(SYSTEMC_TARGET SystemC::systemc)
+else()
+    find_package(SystemCLanguage CONFIG QUIET)
+    if(TARGET SystemC::systemc)
+        set(SYSTEMC_TARGET SystemC::systemc)
+    else()
+        find_package(SystemC QUIET)
+        if(SystemC_FOUND)
+            if(SystemC_INCLUDE_DIRS)
+                include_directories(${SystemC_INCLUDE_DIRS})
+            endif()
+            set(SYSTEMC_TARGET ${SystemC_LIBRARIES})
+        elseif(DEFINED ENV{SYSTEMC_HOME})
+            include_directories($ENV{SYSTEMC_HOME}/include)
+            link_directories($ENV{SYSTEMC_HOME}/lib)
+            set(SYSTEMC_TARGET systemc)
+        endif()
+    endif()
+endif()
+
+if(SYSTEMC_TARGET)
+    message(STATUS "cosim: SystemC found, building sc_rp_peer")
+    # Optional SIL Kit node-boundary bridge.
+    set(SILKIT_TARGET "")
+    find_package(SilKit CONFIG QUIET)
+    if(TARGET SilKit::SilKit)
+        set(SILKIT_TARGET SilKit::SilKit)
+    elseif(TARGET SilKit::silkit)
+        set(SILKIT_TARGET SilKit::silkit)
+    elseif(DEFINED SILKIT_ROOT)
+        include_directories(${SILKIT_ROOT}/include)
+        link_directories(${SILKIT_ROOT}/lib ${SILKIT_ROOT}/lib64)
+        set(SILKIT_TARGET SilKit)
+    elseif(DEFINED ENV{SILKIT_ROOT})
+        include_directories($ENV{SILKIT_ROOT}/include)
+        link_directories($ENV{SILKIT_ROOT}/lib $ENV{SILKIT_ROOT}/lib64)
+        set(SILKIT_TARGET SilKit)
+    endif()
+
+    if(SILKIT_TARGET)
+        message(STATUS "cosim: SIL Kit found, enabling node-boundary bridge")
+        add_executable(sc_rp_peer sc_rp_peer.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../silkit/src/silkit_node.cpp)
+        target_compile_definitions(sc_rp_peer PRIVATE HAVE_SILKIT)
+        target_include_directories(sc_rp_peer PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../silkit/include)
+        target_link_libraries(sc_rp_peer PRIVATE ${SYSTEMC_TARGET}
+            ${SILKIT_TARGET})
+        add_executable(sc_silkit_monitor silkit_monitor.cpp)
+        target_include_directories(sc_silkit_monitor PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../silkit/include)
+        target_link_libraries(sc_silkit_monitor PRIVATE ${SILKIT_TARGET})
+    else()
+        message(STATUS "cosim: SIL Kit not found, sc_rp_peer built without node bridge")
+        add_executable(sc_rp_peer sc_rp_peer.cpp)
+        target_link_libraries(sc_rp_peer PRIVATE ${SYSTEMC_TARGET})
+    endif()
+    target_include_directories(sc_rp_peer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+else()
+    message(STATUS "cosim: SystemC not found, skipping sc_rp_peer")
+endif()

@@ -1,0 +1,111 @@
+From 5ba8fec6ecd4692727b45801eb1b4ff86d54c85b Mon Sep 17 00:00:00 2001
+From: jrvrc <jrvrc@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:15:23 +0100
+Subject: [PATCH 2/2] hw/riscv/virt: add opt-in rp-proxy-socket machine
+ attachment
+
+---
+ hw/riscv/Kconfig        |  1 +
+ hw/riscv/virt.c         | 33 +++++++++++++++++++++++++++++++++
+ include/hw/riscv/virt.h |  1 +
+ 3 files changed, 35 insertions(+)
+
+diff --git a/hw/riscv/Kconfig b/hw/riscv/Kconfig
+index de37c08ca..596332ad6 100644
+--- a/hw/riscv/Kconfig
++++ b/hw/riscv/Kconfig
+@@ -60,6 +60,7 @@ config RISCV_VIRT
+     select RISCV_APLIC
+     select RISCV_IOMMU
+     select RISCV_IMSIC
++    select RP_PROXY
+     select SIFIVE_PLIC
+     select SIFIVE_TEST
+     select SMBIOS
+diff --git a/hw/riscv/virt.c b/hw/riscv/virt.c
+index 670797916..1bda66772 100644
+--- a/hw/riscv/virt.c
++++ b/hw/riscv/virt.c
+@@ -44,6 +44,7 @@
+ #include "hw/intc/riscv_aplic.h"
+ #include "hw/intc/sifive_plic.h"
+ #include "hw/misc/sifive_test.h"
++#include "hw/misc/rp_proxy.h"
+ #include "hw/core/platform-bus.h"
+ #include "chardev/char.h"
+ #include "system/device_tree.h"
+@@ -1490,6 +1491,16 @@ static void virt_machine_init(MachineState *machine)
+     sysbus_create_simple("goldfish_rtc", s->memmap[VIRT_RTC].base,
+         qdev_get_gpio_in(mmio_irqchip, RTC_IRQ));
+ 
++    if (s->rp_proxy_socket) {
++        DeviceState *rp = qdev_new(TYPE_RP_PROXY);
++
++        qdev_prop_set_string(rp, "socket", s->rp_proxy_socket);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(rp), &error_fatal);
++        sysbus_mmio_map(SYS_BUS_DEVICE(rp), 0, RP_PROXY_MMIO_BASE);
++        sysbus_connect_irq(SYS_BUS_DEVICE(rp), 0,
++                           qdev_get_gpio_in(mmio_irqchip, RP_PROXY_IRQ));
++    }
++
+     for (i = 0; i < ARRAY_SIZE(s->flash); i++) {
+         /* Map legacy -drive if=pflash to machine properties */
+         pflash_cfi01_legacy_drive(s->flash[i],
+@@ -1535,6 +1546,20 @@ static void virt_machine_init(MachineState *machine)
+     qemu_add_machine_init_done_notifier(&s->machine_done);
+ }
+ 
++static char *virt_get_rp_proxy_socket(Object *obj, Error **errp)
++{
++    RISCVVirtState *s = RISCV_VIRT_MACHINE(obj);
++    return g_strdup(s->rp_proxy_socket);
++}
++
++static void virt_set_rp_proxy_socket(Object *obj, const char *value,
++                                     Error **errp)
++{
++    RISCVVirtState *s = RISCV_VIRT_MACHINE(obj);
++    g_free(s->rp_proxy_socket);
++    s->rp_proxy_socket = g_strdup(value);
++}
++
+ static void virt_machine_instance_finalize(Object *obj)
+ {
+     RISCVVirtState *s = RISCV_VIRT_MACHINE(obj);
+@@ -1546,6 +1571,7 @@ static void virt_machine_instance_finalize(Object *obj)
+     }
+     g_free(s->oem_id);
+     g_free(s->oem_table_id);
++    g_free(s->rp_proxy_socket);
+ }
+ 
+ static void virt_machine_instance_init(Object *obj)
+@@ -1745,6 +1771,13 @@ static void virt_machine_class_init(ObjectClass *oc, const void *data)
+     machine_class_allow_dynamic_sysbus_dev(mc, TYPE_TPM_TIS_SYSBUS);
+ #endif
+ 
++    object_class_property_add_str(oc, "rp-proxy-socket",
++                                  virt_get_rp_proxy_socket,
++                                  virt_set_rp_proxy_socket);
++    object_class_property_set_description(oc, "rp-proxy-socket",
++                                          "Attach the Remote-Port proxy device "
++                                          "(Unix socket path) to virt");
++
+     object_class_property_add_bool(oc, "aclint", virt_get_aclint,
+                                    virt_set_aclint);
+     object_class_property_set_description(oc, "aclint",
+diff --git a/include/hw/riscv/virt.h b/include/hw/riscv/virt.h
+index 36a2def41..da9d86e35 100644
+--- a/include/hw/riscv/virt.h
++++ b/include/hw/riscv/virt.h
+@@ -63,6 +63,7 @@ struct RISCVVirtState {
+     const MemMapEntry *memmap;
+     struct GPEXHost *gpex_host;
+     OnOffAuto iommu_sys;
++    char *rp_proxy_socket;
+     uint16_t pci_iommu_bdf;
+     uint16_t num_sources;
+ };
+-- 
+2.53.0
+

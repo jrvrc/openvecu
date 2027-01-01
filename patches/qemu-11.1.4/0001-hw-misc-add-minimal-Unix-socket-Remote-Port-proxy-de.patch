@@ -1,0 +1,951 @@
+From 9c1711be3764ca254193d51a529d84ec87bfd90f Mon Sep 17 00:00:00 2001
+From: jrvrc <jrvrc@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:15:23 +0100
+Subject: [PATCH 1/2] hw/misc: add minimal Unix-socket Remote-Port proxy device
+
+---
+ hw/misc/Kconfig            |   3 +
+ hw/misc/meson.build        |   1 +
+ hw/misc/rp_proxy.c         | 878 +++++++++++++++++++++++++++++++++++++
+ include/hw/misc/rp_proxy.h |  18 +
+ 4 files changed, 900 insertions(+)
+ create mode 100644 hw/misc/rp_proxy.c
+ create mode 100644 include/hw/misc/rp_proxy.h
+
+diff --git a/hw/misc/Kconfig b/hw/misc/Kconfig
+index 1543ee665..54b035d60 100644
+--- a/hw/misc/Kconfig
++++ b/hw/misc/Kconfig
+@@ -209,6 +209,9 @@ config MCHP_PFSOC_SYSREG
+ config SIFIVE_TEST
+     bool
+ 
++config RP_PROXY
++    bool
++
+ config SIFIVE_E_PRCI
+     bool
+ 
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index 23265f603..19f0777ab 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -153,6 +153,7 @@ system_ss.add(when: 'CONFIG_NRF51_SOC', if_true: files('nrf51_rng.c'))
+ system_ss.add(when: 'CONFIG_GRLIB', if_true: files('grlib_ahb_apb_pnp.c'))
+ 
+ system_ss.add(when: 'CONFIG_I2C_ECHO', if_true: files('i2c-echo.c'))
++system_ss.add(when: 'CONFIG_RP_PROXY', if_true: files('rp_proxy.c'))
+ 
+ system_ss.add(when: 'CONFIG_AVR_POWER', if_true: files('avr_power.c'))
+ 
+diff --git a/hw/misc/rp_proxy.c b/hw/misc/rp_proxy.c
+new file mode 100644
+index 000000000..6feb87143
+--- /dev/null
++++ b/hw/misc/rp_proxy.c
+@@ -0,0 +1,878 @@
++/*
++ * Minimal Remote-Port proxy device for QEMU (Unix socket peer, GPL-2.0-or-later)
++ *
++ * Copyright (c) 2026 jrvrc
++ *
++ * A small SysBusDevice that forwards accesses to one MMIO window over a Unix
++ * stream socket using a minimal Remote-Port-like binary protocol, and raises
++ * a qemu_irq line for asynchronous INTERRUPT messages from the peer.
++ *
++ * The cyclemodel plugin supplies the exact guest cycle timestamp through the
++ * rp_proxy_timing_register() hook and receives peer delays synchronously via
++ * rp_proxy_advance_cycles().  No QEMU core clock or icount code is modified.
++ *
++ * Wire format (all little-endian, 16-byte header: magic u32, type u16,
++ * flags u16, seq u32, len u32) is documented in docs/rp_proxy.md.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include <errno.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include "qemu/error-report.h"
++#include "qemu/log.h"
++#include "qemu/main-loop.h"
++#include "qemu/notify.h"
++#include "qemu/thread.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "hw/misc/rp_proxy.h"
++#include "system/address-spaces.h"
++#include "system/memory.h"
++#include "system/system.h"
++#include "qom/object.h"
++#include "qemu/module.h"
++
++#define RP_MAGIC 0x31585052u /* 'R','P','X','1' */
++#define RP_VERSION 1u
++#define RP_MAX_PAYLOAD 4096u
++#define RP_DMA_MAX 256u
++#define RP_TIMEOUT_US (30 * G_TIME_SPAN_SECOND)
++
++enum {
++    RP_MSG_HELLO = 1,
++    RP_MSG_HELLO_ACK = 2,
++    RP_MSG_READ = 3,
++    RP_MSG_READ_RESP = 4,
++    RP_MSG_WRITE = 5,
++    RP_MSG_WRITE_RESP = 6,
++    RP_MSG_INTERRUPT = 7,
++    RP_MSG_SYNC = 8,
++    RP_MSG_SYNC_RESP = 9,
++    RP_MSG_DMA_WRITE = 10,
++    RP_MSG_DMA_WRITE_RESP = 11,
++    RP_MSG_DMA_READ = 12,
++    RP_MSG_DMA_READ_RESP = 13,
++};
++
++enum {
++    RP_STATUS_OK = 0,
++    RP_STATUS_ERROR = 1,
++    RP_STATUS_UNSUPPORTED = 2,
++};
++
++typedef struct {
++    uint32_t abi_version;
++    uint32_t reserved;
++    uint64_t (*get_cycles)(void);
++    uint64_t (*get_hz)(void);
++    void (*advance_cycles)(uint64_t delta);
++} RpProxyTimingHooks;
++
++#define RP_PROXY(obj) \
++    ((RpProxyState *)object_dynamic_cast_assert(OBJECT(obj), TYPE_RP_PROXY, \
++                                                __FILE__, __LINE__, __func__))
++
++typedef struct RpDmaReq {
++    uint32_t type;
++    uint32_t seq;
++    uint64_t addr;
++    uint32_t len;
++    uint8_t data[RP_DMA_MAX];
++} RpDmaReq;
++
++typedef struct RpProxyState {
++    SysBusDevice parent_obj;
++    MemoryRegion mmio;
++    qemu_irq irq;
++    char *socket_path;
++
++    int fd;
++    GThread *reader_thread;
++    bool reader_started;
++    bool thread_joined;
++    bool connection_shutdown_done;
++    bool closed;
++    bool shutting_down;
++    bool hello_done;
++    uint32_t next_seq;
++
++    GMutex lock;        /* response state, closed, queues, irq_level */
++    GCond cond;
++    GMutex txn_lock;    /* serialises synchronous requests */
++    GMutex write_lock;  /* serialises frame writes on the socket */
++
++    uint32_t pending_seq;
++    bool waiting;
++    bool resp_ready;
++    uint16_t resp_type;
++    uint32_t resp_len;
++    uint8_t resp_buf[RP_MAX_PAYLOAD];
++
++    GQueue irq_queue;   /* int levels (allocated) */
++    GQueue dma_queue;   /* RpDmaReq * */
++    GMutex queue_lock;
++
++    QEMUBH *irq_bh;
++    QEMUBH *dma_bh;
++    Notifier exit_notifier;
++} RpProxyState;
++
++void rp_proxy_timing_register(const RpProxyTimingHooks *hooks);
++void rp_proxy_timing_sync(void);
++
++static RpProxyTimingHooks rp_timing_hooks;
++static RpProxyState *rp_active_proxy;
++static GMutex rp_global_lock;
++
++/* ---- little-endian payload helpers ---- */
++
++static void put_u16(uint8_t *p, uint16_t v)
++{
++    p[0] = v & 0xff;
++    p[1] = (v >> 8) & 0xff;
++}
++
++static void put_u32(uint8_t *p, uint32_t v)
++{
++    p[0] = v & 0xff;
++    p[1] = (v >> 8) & 0xff;
++    p[2] = (v >> 16) & 0xff;
++    p[3] = (v >> 24) & 0xff;
++}
++
++static void put_u64(uint8_t *p, uint64_t v)
++{
++    put_u32(p, (uint32_t)v);
++    put_u32(p + 4, (uint32_t)(v >> 32));
++}
++
++static uint16_t get_u16(const uint8_t *p)
++{
++    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
++}
++
++static uint32_t get_u32(const uint8_t *p)
++{
++    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
++           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
++}
++
++static uint64_t get_u64(const uint8_t *p)
++{
++    return (uint64_t)get_u32(p) | ((uint64_t)get_u32(p + 4) << 32);
++}
++
++/* ---- socket I/O ---- */
++
++static int rp_read_full(int fd, void *buf, size_t len)
++{
++    uint8_t *p = buf;
++
++    while (len > 0) {
++        ssize_t n = read(fd, p, len);
++        if (n < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            return -errno;
++        }
++        if (n == 0) {
++            return -ENOTCONN;
++        }
++        p += n;
++        len -= (size_t)n;
++    }
++    return 0;
++}
++
++static int rp_write_full(int fd, const void *buf, size_t len)
++{
++    const uint8_t *p = buf;
++
++    while (len > 0) {
++        ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
++        if (n < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            return -errno;
++        }
++        if (n == 0) {
++            return -ENOTCONN;
++        }
++        p += n;
++        len -= (size_t)n;
++    }
++    return 0;
++}
++
++static bool rp_send_frame(RpProxyState *s, uint16_t type, uint32_t seq,
++                          const void *payload, uint32_t len)
++{
++    uint8_t hdr[16];
++    int fd;
++    int rc;
++
++    if (len > RP_MAX_PAYLOAD) {
++        return false;
++    }
++    put_u32(hdr, RP_MAGIC);
++    put_u16(hdr + 4, type);
++    put_u16(hdr + 6, 0);
++    put_u32(hdr + 8, seq);
++    put_u32(hdr + 12, len);
++
++    g_mutex_lock(&s->write_lock);
++    fd = s->fd;
++    if (fd < 0 || s->shutting_down) {
++        g_mutex_unlock(&s->write_lock);
++        return false;
++    }
++    rc = rp_write_full(fd, hdr, sizeof(hdr));
++    if (rc == 0 && len) {
++        rc = rp_write_full(fd, payload, len);
++    }
++    g_mutex_unlock(&s->write_lock);
++    if (rc != 0) {
++        g_mutex_lock(&s->lock);
++        s->closed = true;
++        g_cond_broadcast(&s->cond);
++        g_mutex_unlock(&s->lock);
++        return false;
++    }
++    return true;
++}
++
++static void rp_irq_bh(void *opaque)
++{
++    RpProxyState *s = opaque;
++    GQueue local = G_QUEUE_INIT;
++    gpointer level;
++
++    g_mutex_lock(&s->queue_lock);
++    while ((level = g_queue_pop_head(&s->irq_queue)) != NULL) {
++        g_queue_push_tail(&local, level);
++    }
++    g_mutex_unlock(&s->queue_lock);
++
++    while ((level = g_queue_pop_head(&local)) != NULL) {
++        qemu_set_irq(s->irq, *(int *)level);
++        g_free(level);
++    }
++}
++
++static void rp_dma_bh(void *opaque)
++{
++    RpProxyState *s = opaque;
++    RpDmaReq *req;
++
++    for (;;) {
++        uint8_t payload[16 + RP_DMA_MAX];
++        uint64_t addr;
++        uint8_t data[RP_DMA_MAX];
++        uint32_t status = RP_STATUS_OK;
++        bool ok;
++
++        g_mutex_lock(&s->queue_lock);
++        req = g_queue_pop_head(&s->dma_queue);
++        g_mutex_unlock(&s->queue_lock);
++        if (!req) {
++            break;
++        }
++        addr = req->addr;
++        if (req->type == RP_MSG_DMA_WRITE) {
++            MemTxResult r = address_space_write(&address_space_memory, addr,
++                                                MEMTXATTRS_UNSPECIFIED,
++                                                req->data, req->len);
++            if (r != MEMTX_OK) {
++                status = RP_STATUS_ERROR;
++            }
++            put_u32(payload, status);
++            put_u32(payload + 4, req->len);
++            put_u64(payload + 8, 0);
++            ok = rp_send_frame(s, RP_MSG_DMA_WRITE_RESP, req->seq,
++                               payload, 16);
++        } else {
++            memset(data, 0, sizeof(data));
++            if (req->len <= RP_DMA_MAX) {
++                MemTxResult r = address_space_read(&address_space_memory, addr,
++                                                   MEMTXATTRS_UNSPECIFIED,
++                                                   data, req->len);
++                if (r != MEMTX_OK) {
++                    status = RP_STATUS_ERROR;
++                }
++            }
++            put_u32(payload, status);
++            put_u32(payload + 4, req->len);
++            put_u64(payload + 8, 0);
++            if (req->len <= RP_DMA_MAX) {
++                memcpy(payload + 16, data, req->len);
++            }
++            ok = rp_send_frame(s, RP_MSG_DMA_READ_RESP, req->seq,
++                               payload, 16 + req->len);
++        }
++        (void)ok;
++        g_free(req);
++    }
++}
++
++static gpointer rp_reader_thread(gpointer opaque)
++{
++    RpProxyState *s = opaque;
++
++    for (;;) {
++        uint8_t hdr[16];
++        uint8_t payload[RP_MAX_PAYLOAD];
++        uint16_t type, flags;
++        uint32_t seq, len;
++
++        if (rp_read_full(s->fd, hdr, sizeof(hdr)) != 0) {
++            break;
++        }
++        if (get_u32(hdr) != RP_MAGIC) {
++            break;
++        }
++        type = get_u16(hdr + 4);
++        flags = get_u16(hdr + 6);
++        seq = get_u32(hdr + 8);
++        len = get_u32(hdr + 12);
++        (void)flags;
++        if (len > RP_MAX_PAYLOAD) {
++            break;
++        }
++        if (len && rp_read_full(s->fd, payload, len) != 0) {
++            break;
++        }
++
++        if (type == RP_MSG_INTERRUPT) {
++            uint32_t irq, level;
++            if (len < 24) {
++                continue;
++            }
++            int *lv = g_new(int, 1);
++            irq = get_u32(payload);
++            level = get_u32(payload + 4);
++            (void)irq;
++            *lv = level ? 1 : 0;
++            g_mutex_lock(&s->queue_lock);
++            g_queue_push_tail(&s->irq_queue, lv);
++            g_mutex_unlock(&s->queue_lock);
++            qemu_bh_schedule(s->irq_bh);
++        } else if (type == RP_MSG_DMA_WRITE || type == RP_MSG_DMA_READ) {
++            RpDmaReq *req = g_new0(RpDmaReq, 1);
++            if (len < 16) {
++                g_free(req);
++                continue;
++            }
++            req->type = type;
++            req->seq = seq;
++            req->addr = get_u64(payload);
++            req->len = get_u32(payload + 8);
++            if (req->len > RP_DMA_MAX ||
++                (type == RP_MSG_DMA_WRITE && len < 16 + req->len)) {
++                g_free(req);
++                continue;
++            }
++            if (type == RP_MSG_DMA_WRITE) {
++                memcpy(req->data, payload + 16, req->len);
++            }
++            g_mutex_lock(&s->queue_lock);
++            g_queue_push_tail(&s->dma_queue, req);
++            g_mutex_unlock(&s->queue_lock);
++            qemu_bh_schedule(s->dma_bh);
++        } else {
++            g_mutex_lock(&s->lock);
++            if (s->waiting && seq == s->pending_seq) {
++                s->resp_type = type;
++                s->resp_len = len;
++                if (len) {
++                    memcpy(s->resp_buf, payload, len);
++                }
++                s->resp_ready = true;
++                g_cond_broadcast(&s->cond);
++            }
++            g_mutex_unlock(&s->lock);
++        }
++    }
++
++    g_mutex_lock(&s->lock);
++    s->closed = true;
++    g_cond_broadcast(&s->cond);
++    g_mutex_unlock(&s->lock);
++    return NULL;
++}
++
++/* ---- synchronous request/response helpers ---- */
++
++/* Assumes s->txn_lock is held. */
++static bool rp_exchange_locked(RpProxyState *s, uint16_t type,
++                               const uint8_t *payload, uint32_t len,
++                               uint16_t expected_resp,
++                               uint8_t *resp, uint32_t *resp_len)
++{
++    uint32_t seq;
++    gint64 deadline;
++
++    if (s->closed || s->shutting_down || s->fd < 0) {
++        return false;
++    }
++    seq = s->next_seq++;
++    if (seq == 0) {
++        seq = s->next_seq++;
++    }
++    g_mutex_lock(&s->lock);
++    s->pending_seq = seq;
++    s->waiting = true;
++    s->resp_ready = false;
++    s->resp_len = 0;
++    s->resp_type = 0;
++    g_mutex_unlock(&s->lock);
++
++    if (!rp_send_frame(s, type, seq, payload, len)) {
++        g_mutex_lock(&s->lock);
++        s->waiting = false;
++        g_mutex_unlock(&s->lock);
++        return false;
++    }
++
++    deadline = g_get_monotonic_time() + RP_TIMEOUT_US;
++    g_mutex_lock(&s->lock);
++    while (!s->resp_ready && !s->closed && !s->shutting_down) {
++        if (!g_cond_wait_until(&s->cond, &s->lock, deadline)) {
++            break;
++        }
++    }
++    if (!s->resp_ready || s->closed || s->shutting_down ||
++        s->resp_type != expected_resp) {
++        s->waiting = false;
++        g_mutex_unlock(&s->lock);
++        return false;
++    }
++    if (resp && resp_len) {
++        if (s->resp_len > *resp_len) {
++            s->waiting = false;
++            g_mutex_unlock(&s->lock);
++            return false;
++        }
++        memcpy(resp, s->resp_buf, s->resp_len);
++        *resp_len = s->resp_len;
++    } else if (resp_len) {
++        *resp_len = s->resp_len;
++    }
++    s->waiting = false;
++    g_mutex_unlock(&s->lock);
++    return true;
++}
++
++static bool rp_ensure_hello_locked(RpProxyState *s)
++{
++    uint8_t req[64], resp[64];
++    uint32_t req_len = 64, resp_len = sizeof(resp);
++    uint64_t hz = 100000000ULL;
++    uint32_t status, version;
++
++    if (s->hello_done) {
++        return true;
++    }
++    if (rp_timing_hooks.abi_version == 1 && rp_timing_hooks.get_hz) {
++        hz = rp_timing_hooks.get_hz();
++    }
++    memset(req, 0, sizeof(req));
++    put_u32(req, RP_VERSION);
++    put_u32(req + 4, 0x7); /* IRQ, DMA, SYNC */
++    put_u64(req + 8, hz);
++    memcpy(req + 16, "qemu-rp-proxy", 13);
++    if (rp_exchange_locked(s, RP_MSG_HELLO, req, req_len,
++                           RP_MSG_HELLO_ACK, resp, &resp_len)) {
++        if (resp_len < 64) {
++            return false;
++        }
++        version = get_u32(resp);
++        status = get_u32(resp + 4);
++        if (version != RP_VERSION || status != RP_STATUS_OK) {
++            return false;
++        }
++        s->hello_done = true;
++        return true;
++    }
++    return false;
++}
++
++static void rp_apply_delay(RpProxyState *s, uint64_t delay_cycles,
++                           uint64_t delay_ns, uint64_t hz)
++{
++    uint64_t delta = delay_cycles;
++    (void)s;
++
++    if (delta == 0 && delay_ns != 0 && hz != 0) {
++        __uint128_t num = (__uint128_t)delay_ns * (__uint128_t)hz;
++        delta = (uint64_t)((num + 999999999ULL) / 1000000000ULL);
++    }
++    if (delta && rp_timing_hooks.abi_version == 1 &&
++        rp_timing_hooks.advance_cycles) {
++        rp_timing_hooks.advance_cycles(delta);
++    }
++}
++
++static void rp_current_time(uint64_t *cycle, uint64_t *ns, uint64_t *hz)
++{
++    uint64_t c = 0, h = 100000000ULL, n = 0;
++
++    if (rp_timing_hooks.abi_version == 1) {
++        if (rp_timing_hooks.get_hz) {
++            h = rp_timing_hooks.get_hz();
++            if (h == 0) {
++                h = 1;
++            }
++        }
++        if (rp_timing_hooks.get_cycles) {
++            c = rp_timing_hooks.get_cycles();
++        }
++    }
++    if (h != 0) {
++        __uint128_t num = (__uint128_t)c * 1000000000ULL;
++        n = (uint64_t)(num / h);
++    }
++    *cycle = c;
++    *ns = n;
++    *hz = h;
++}
++
++/* ---- MemoryRegionOps ---- */
++
++static MemTxResult rp_read(void *opaque, hwaddr addr, uint64_t *data,
++                           unsigned size, MemTxAttrs attrs)
++{
++    RpProxyState *s = opaque;
++    uint8_t req[32], resp[32];
++    uint32_t resp_len = sizeof(resp);
++    uint64_t cycle, ns, hz, value, delay_cycles, delay_ns;
++    uint32_t status;
++    bool ok;
++
++    (void)attrs;
++    rp_current_time(&cycle, &ns, &hz);
++    memset(req, 0, sizeof(req));
++    put_u64(req, cycle);
++    put_u64(req + 8, ns);
++    put_u64(req + 16, (uint64_t)addr);
++    put_u32(req + 24, size);
++
++    g_mutex_lock(&s->txn_lock);
++    ok = rp_ensure_hello_locked(s) &&
++         rp_exchange_locked(s, RP_MSG_READ, req, sizeof(req),
++                            RP_MSG_READ_RESP, resp, &resp_len);
++    g_mutex_unlock(&s->txn_lock);
++    if (!ok || resp_len < 32) {
++        *data = 0;
++        return MEMTX_ERROR;
++    }
++    value = get_u64(resp);
++    delay_cycles = get_u64(resp + 8);
++    delay_ns = get_u64(resp + 16);
++    status = get_u32(resp + 24);
++    rp_apply_delay(s, delay_cycles, delay_ns, hz);
++    if (status != RP_STATUS_OK) {
++        *data = 0;
++        return MEMTX_ERROR;
++    }
++    *data = value;
++    return MEMTX_OK;
++}
++
++static MemTxResult rp_write(void *opaque, hwaddr addr, uint64_t data,
++                            unsigned size, MemTxAttrs attrs)
++{
++    RpProxyState *s = opaque;
++    uint8_t req[40], resp[24];
++    uint32_t resp_len = sizeof(resp);
++    uint64_t cycle, ns, hz, delay_cycles, delay_ns;
++    uint32_t status;
++    bool ok;
++
++    (void)attrs;
++    rp_current_time(&cycle, &ns, &hz);
++    memset(req, 0, sizeof(req));
++    put_u64(req, cycle);
++    put_u64(req + 8, ns);
++    put_u64(req + 16, (uint64_t)addr);
++    put_u64(req + 24, data);
++    put_u32(req + 32, size);
++
++    g_mutex_lock(&s->txn_lock);
++    ok = rp_ensure_hello_locked(s) &&
++         rp_exchange_locked(s, RP_MSG_WRITE, req, sizeof(req),
++                            RP_MSG_WRITE_RESP, resp, &resp_len);
++    g_mutex_unlock(&s->txn_lock);
++    if (!ok || resp_len < 24) {
++        return MEMTX_ERROR;
++    }
++    delay_cycles = get_u64(resp);
++    delay_ns = get_u64(resp + 8);
++    status = get_u32(resp + 16);
++    rp_apply_delay(s, delay_cycles, delay_ns, hz);
++    if (status != RP_STATUS_OK) {
++        return MEMTX_ERROR;
++    }
++    return MEMTX_OK;
++}
++
++static const MemoryRegionOps rp_proxy_ops = {
++    .read_with_attrs = rp_read,
++    .write_with_attrs = rp_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++    },
++};
++
++/* ---- exported hooks used by plugin/cyclemodel.c ---- */
++
++void rp_proxy_timing_register(const RpProxyTimingHooks *hooks)
++{
++    if (!hooks || hooks->abi_version != 1) {
++        return;
++    }
++    g_mutex_lock(&rp_global_lock);
++    rp_timing_hooks = *hooks;
++    g_mutex_unlock(&rp_global_lock);
++}
++
++void rp_proxy_timing_sync(void)
++{
++    RpProxyState *s;
++    uint8_t req[16], resp[24];
++    uint32_t resp_len = sizeof(resp);
++    uint64_t cycle, ns, hz, delay_cycles, delay_ns;
++    uint32_t status;
++    bool ok;
++
++    g_mutex_lock(&rp_global_lock);
++    s = rp_active_proxy;
++    g_mutex_unlock(&rp_global_lock);
++    if (!s) {
++        return;
++    }
++    rp_current_time(&cycle, &ns, &hz);
++    memset(req, 0, sizeof(req));
++    put_u64(req, cycle);
++    put_u64(req + 8, ns);
++
++    g_mutex_lock(&s->txn_lock);
++    ok = rp_ensure_hello_locked(s) &&
++         rp_exchange_locked(s, RP_MSG_SYNC, req, sizeof(req),
++                            RP_MSG_SYNC_RESP, resp, &resp_len);
++    g_mutex_unlock(&s->txn_lock);
++    if (!ok || resp_len < 24) {
++        return;
++    }
++    delay_cycles = get_u64(resp);
++    delay_ns = get_u64(resp + 8);
++    status = get_u32(resp + 16);
++    if (status == RP_STATUS_OK) {
++        rp_apply_delay(s, delay_cycles, delay_ns, hz);
++    }
++}
++
++/* ---- device lifecycle ---- */
++
++static void rp_shutdown_connection(RpProxyState *s)
++{
++    int fd;
++    GThread *th = NULL;
++    bool do_join = false;
++
++    g_mutex_lock(&s->lock);
++    if (s->connection_shutdown_done) {
++        g_mutex_unlock(&s->lock);
++        return;
++    }
++    s->connection_shutdown_done = true;
++    s->shutting_down = true;
++    fd = s->fd;
++    if (s->reader_started && !s->thread_joined) {
++        th = s->reader_thread;
++        s->thread_joined = true;
++        do_join = (th != NULL);
++    }
++    g_mutex_unlock(&s->lock);
++
++    if (fd >= 0) {
++        shutdown(fd, SHUT_RDWR);
++    }
++    if (do_join) {
++        g_thread_join(th);
++    }
++
++    g_mutex_lock(&s->lock);
++    if (s->fd >= 0) {
++        close(s->fd);
++        s->fd = -1;
++    }
++    s->closed = true;
++    g_cond_broadcast(&s->cond);
++    g_mutex_unlock(&s->lock);
++}
++
++static void rp_exit_notifier(Notifier *notifier, void *data)
++{
++    RpProxyState *s = container_of(notifier, RpProxyState, exit_notifier);
++    (void)data;
++    rp_shutdown_connection(s);
++}
++
++static int rp_connect_unix(const char *path, Error **errp)
++{
++    struct sockaddr_un sun;
++    int fd, i;
++
++    memset(&sun, 0, sizeof(sun));
++    sun.sun_family = AF_UNIX;
++    if (strlen(path) >= sizeof(sun.sun_path)) {
++        error_setg(errp, "rp-proxy socket path too long: %s", path);
++        return -1;
++    }
++    strcpy(sun.sun_path, path);
++
++    fd = socket(AF_UNIX, SOCK_STREAM, 0);
++    if (fd < 0) {
++        error_setg_errno(errp, errno, "rp-proxy: socket() failed");
++        return -1;
++    }
++    for (i = 0; i < 100; i++) {
++        if (connect(fd, (struct sockaddr *)&sun, sizeof(sun)) == 0) {
++            return fd;
++        }
++        if (errno != ENOENT && errno != ECONNREFUSED && errno != EAGAIN) {
++            error_setg_errno(errp, errno, "rp-proxy: connect(%s) failed", path);
++            close(fd);
++            return -1;
++        }
++        g_usleep(10000);
++    }
++    error_setg_errno(errp, errno, "rp-proxy: connect(%s) timed out", path);
++    close(fd);
++    return -1;
++}
++
++static void rp_proxy_realize(DeviceState *dev, Error **errp)
++{
++    RpProxyState *s = RP_PROXY(dev);
++
++    if (!s->socket_path || !*s->socket_path) {
++        error_setg(errp, "rp-proxy requires the 'socket' property");
++        return;
++    }
++    g_mutex_init(&s->lock);
++    g_cond_init(&s->cond);
++    g_mutex_init(&s->txn_lock);
++    g_mutex_init(&s->write_lock);
++    g_mutex_init(&s->queue_lock);
++    g_queue_init(&s->irq_queue);
++    g_queue_init(&s->dma_queue);
++    s->next_seq = 1;
++
++    s->fd = rp_connect_unix(s->socket_path, errp);
++    if (s->fd < 0) {
++        return;
++    }
++    s->irq_bh = qemu_bh_new(rp_irq_bh, s);
++    s->dma_bh = qemu_bh_new(rp_dma_bh, s);
++    s->reader_thread = g_thread_new("rp-proxy-reader", rp_reader_thread, s);
++    s->reader_started = true;
++    s->exit_notifier.notify = rp_exit_notifier;
++    qemu_add_exit_notifier(&s->exit_notifier);
++
++    g_mutex_lock(&rp_global_lock);
++    rp_active_proxy = s;
++    g_mutex_unlock(&rp_global_lock);
++}
++
++static void rp_proxy_unrealize(DeviceState *dev)
++{
++    RpProxyState *s = RP_PROXY(dev);
++    gpointer p;
++
++    qemu_remove_exit_notifier(&s->exit_notifier);
++    rp_shutdown_connection(s);
++    g_mutex_lock(&rp_global_lock);
++    if (rp_active_proxy == s) {
++        rp_active_proxy = NULL;
++    }
++    g_mutex_unlock(&rp_global_lock);
++
++    if (s->irq_bh) {
++        qemu_bh_delete(s->irq_bh);
++        s->irq_bh = NULL;
++    }
++    if (s->dma_bh) {
++        qemu_bh_delete(s->dma_bh);
++        s->dma_bh = NULL;
++    }
++    g_mutex_lock(&s->queue_lock);
++    while ((p = g_queue_pop_head(&s->irq_queue)) != NULL) {
++        g_free(p);
++    }
++    while ((p = g_queue_pop_head(&s->dma_queue)) != NULL) {
++        g_free(p);
++    }
++    g_mutex_unlock(&s->queue_lock);
++    g_cond_clear(&s->cond);
++    g_mutex_clear(&s->lock);
++    g_mutex_clear(&s->txn_lock);
++    g_mutex_clear(&s->write_lock);
++    g_mutex_clear(&s->queue_lock);
++}
++
++static void rp_proxy_init(Object *obj)
++{
++    RpProxyState *s = RP_PROXY(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->mmio, obj, &rp_proxy_ops, s, TYPE_RP_PROXY,
++                          RP_PROXY_MMIO_SIZE);
++    sysbus_init_mmio(sbd, &s->mmio);
++    sysbus_init_irq(sbd, &s->irq);
++}
++
++static const Property rp_proxy_props[] = {
++    DEFINE_PROP_STRING("socket", RpProxyState, socket_path),
++};
++
++static void rp_proxy_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = rp_proxy_realize;
++    dc->unrealize = rp_proxy_unrealize;
++    device_class_set_props(dc, rp_proxy_props);
++    set_bit(DEVICE_CATEGORY_MISC, dc->categories);
++}
++
++static const TypeInfo rp_proxy_info = {
++    .name = TYPE_RP_PROXY,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(RpProxyState),
++    .instance_init = rp_proxy_init,
++    .class_init = rp_proxy_class_init,
++};
++
++static void rp_proxy_register_types(void)
++{
++    type_register_static(&rp_proxy_info);
++}
++
++type_init(rp_proxy_register_types)
+diff --git a/include/hw/misc/rp_proxy.h b/include/hw/misc/rp_proxy.h
+new file mode 100644
+index 000000000..abb0ccbbc
+--- /dev/null
++++ b/include/hw/misc/rp_proxy.h
+@@ -0,0 +1,18 @@
++/*
++ * Minimal Remote-Port proxy device for QEMU
++ *
++ * Copyright (c) 2026 jrvrc
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_MISC_RP_PROXY_H
++#define HW_MISC_RP_PROXY_H
++
++#define TYPE_RP_PROXY "rp-proxy"
++
++/* Fixed virt-machine attachment when -machine virt,rp-proxy-socket=... is set */
++#define RP_PROXY_MMIO_BASE 0x10002000ULL
++#define RP_PROXY_MMIO_SIZE 0x1000ULL
++#define RP_PROXY_IRQ 12
++
++#endif /* HW_MISC_RP_PROXY_H */
+-- 
+2.53.0
+

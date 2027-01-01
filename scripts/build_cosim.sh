@@ -27,11 +27,20 @@ if [ -n "$SILK" ] && [ -d "$SILK" ]; then
     ARGS+=(-DSILKIT_ROOT="$SILK")
 fi
 
-env SYSTEMC_HOME="$SYS" SILKIT_ROOT="$SILK" \
-    cmake "${ARGS[@]}" > "$BUILD.configure.log" 2>&1 || {
-        cat "$BUILD.configure.log" >&2
-        exit 1
-    }
+# Never export empty SYSTEMC_HOME/SILKIT_ROOT: CMake's DEFINED ENV checks
+# treat an empty variable as present and try to build the optional peers
+# against nonexistent paths.
+CMAKE_ENV=(-u SYSTEMC_HOME -u SILKIT_ROOT)
+if [ -n "$SYS" ]; then
+    CMAKE_ENV+=("SYSTEMC_HOME=$SYS")
+fi
+if [ -n "$SILK" ]; then
+    CMAKE_ENV+=("SILKIT_ROOT=$SILK")
+fi
+env "${CMAKE_ENV[@]}" cmake "${ARGS[@]}" > "$BUILD.configure.log" 2>&1 || {
+    cat "$BUILD.configure.log" >&2
+    exit 1
+}
 cmake --build "$BUILD" -j"$(nproc)" > "$BUILD.build.log" 2>&1 || {
     cat "$BUILD.build.log" >&2
     exit 1

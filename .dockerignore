@@ -8,6 +8,7 @@ build-qemu/
 /qemu-*.tar.xz
 /picorv32/
 /ibex/
+/hazard3/
 /venv/
 /datasheets/*.txt
 /datasheets/*.pdf
@@ -29,6 +30,9 @@ build-qemu/
 /ibex_sim/obj_*
 /ibex_sim/tb_ibex_*
 /ibex_sim/src/
+/hazard3_sim/obj_*
+/hazard3_sim/tb_hazard3
+/hazard3_sim/filtered.f
 /models/*.tm
 *.sock
 *.jsonl

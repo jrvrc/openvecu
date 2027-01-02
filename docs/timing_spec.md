@@ -23,7 +23,7 @@ references and missing provenance.
 | `[[memory]]` | array of tables (optional) | Address-region wait states and properties. |
 | `[[param]]` | array of tables (optional) | Documented range / contradiction parameters. |
 | `[[rule]]` | array of tables | Instruction cost rules (first match wins). |
-| `[[pair]]` | array of tables (optional) | Neighbouring-instruction pipelining discounts. |
+| `[[pair]]` | array of tables (optional) | Neighbouring-instruction pipelining discounts/penalties. |
 
 Unknown top-level keys are errors.
 
@@ -45,8 +45,8 @@ including file (cycles are rejected).  Merge semantics:
 The standard split is `models/core/<core>.toml` (instruction costs and
 `[fetch]`/`[bus]`) and `models/soc/<core>.toml` (`extends = "../core/..."` plus
 `[[memory]]`).  The legacy paths `models/picorv32.toml`,
-`models/picorv32_mn.toml` and `models/ibex_small.toml` remain stable wrappers
-that extend the SoC overlays.
+`models/picorv32_mn.toml`, `models/ibex_small.toml` and `models/hazard3.toml`
+remain stable wrappers that extend the SoC overlays.
 
 ## `[fetch]` and `[bus]`
 
@@ -60,6 +60,7 @@ specified in both (except `bus.width_bits`, which is the bus width when set).
 | `overlap_exec` | bool | false | Multi-cycle execution (non-memory, non-redirect instruction cycles above `base_latency`) hides concurrent fetch wait states. |
 | `branch_flushes` | bool | false | Taken branches/redirects discard prefetched words and restart the fetch cursor at the target. |
 | `base_latency` | non-negative int | 1 | Zero-wait cycles already contained in the rule costs before overlap slack starts; used by the unbuffered mode. |
+| `branch_overlaps_data` | bool | false | A memory instruction immediately before an independent redirect has its first data wait state overlap the redirect bubble (buffer/penalty model). |
 | `source` | string | — | Provenance for an inferred/architectural setting. |
 | `assumed` | bool | false | Must be true when the value is an architectural inference not stated by a vendor table. |
 
@@ -93,7 +94,7 @@ harness.
 
 Range parameters give bounds for a documented range or a manual contradiction.
 The plugin runs with `bound=min|mid|max`; the `min`/`max` bounds are the
-documented bounds and are never rewritten by calibration.
+documented (or conflict) bounds and are never rewritten by calibration.
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -106,11 +107,11 @@ documented bounds and are never rewritten by calibration.
 | `calibrated_cycles` | int, `{min=..., max=...}`, or string | Optional measured/calibrated value kept **separate** from `documented_cycles`; it does not overwrite `min`/`max`. |
 | `assumed` | bool | True if inferred. |
 
-A `kind = "conflict"` parameter requires `sources` with at least two entries.
-The compiler emits a `param_meta` directive carrying the kind, documented and
-calibrated metadata into the plugin's JSON report (`schema:
-cyclemodel.report.v1`); the executed cost still uses `min`/`max` so provenance
-and calibration remain auditable.
+A `kind = "conflict"` parameter requires `sources` with at least two entries
+and its `min`/`max` bounds cover both readings.  The compiler emits a
+`param_meta` directive carrying the kind, documented and calibrated metadata
+into the plugin's JSON report (`schema: cyclemodel.report.v1`); the executed
+cost still uses `min`/`max` so provenance and calibration remain auditable.
 
 ## `[[rule]]`
 
@@ -132,9 +133,21 @@ receive `default`.
 
 ## `[[pair]]`
 
-Neighbouring-instruction pipelining: `name`, `prev = [rule names]`,
-`next = [rule names]`, `discount`, optional `independent = true` and required
-`source`.  Pairs work both inside a TB and across TB boundaries.
+Neighbouring-instruction pipelining: required `name`, `prev = [rule names]`,
+`next = [rule names or `"*"`]`, exactly one of `discount` or `penalty`
+(non-negative integers), optional `independent`, `dependent` and `on_prev`, and
+required `source`.  `"*"` is accepted only in `next` and matches every rule
+including the default cost.  `independent = true` restricts the pair to a
+following instruction whose address does not use the first instruction's
+result; `dependent = true` restricts it to a following instruction that reads
+the first instruction's result (RISC-V branch pseudo-instructions and the
+implicit `ra` of `ret` are recognized; store data is not a dependency for
+load-use stalls, but a store address is).  `on_prev = true` attributes the
+penalty/discount to the first instruction (for example a load that becomes
+two cycles when the next instruction is dependent); same-TB pairs apply it at
+translation time, while a cross-TB pair falls back to applying the same total
+adjustment to the following instruction at runtime.  Pairs work both inside a
+TB and across TB boundaries.
 
 ## Two-cursor fetch/exec model (`[fetch]` / `[bus]` present)
 
@@ -155,10 +168,18 @@ to that zero-wait baseline.
   response cycle).  Sequential words are prefetched into the buffer as slots
   free at instruction start; execution continues while the bus runs, so
   multi-cycle execution and data stalls can hide fetch wait states.  A redirect
-  flushes prefetched entries and restarts at the target; the refill delay
-  scales with the core's documented branch/redirect pipeline penalty and
-  `fetch_ws`.  Memory data wait states extend execution (and therefore can
-  hide subsequent fetch wait) exactly like execution stalls.
+  flushes prefetched entries and restarts at the target; unconditional
+  `redirect = true` rules (`jal`, `jalr`) flush even when their target happens
+  to be the sequential next instruction.  The refill delay scales with the
+  core's documented branch/redirect pipeline penalty and `fetch_ws`.  Memory
+  data wait states extend execution (and therefore can hide subsequent fetch
+  wait) exactly like execution stalls.
+* **Data/redirect overlap** (`branch_overlaps_data = true`): when a `mem`
+  instruction is immediately followed in the same TB by a `redirect` rule that
+  does not read the memory instruction's result, the first data wait state
+  occupies the redirect bubble instead of extending the total by one more
+  cycle.  For a conditional branch the credit is consumed only if the branch is
+  taken; a not-taken branch keeps the full data wait.
 
 Both modes preserve the legacy inline coalescing path when `[fetch]`/`[bus]`
 are absent and keep the JSON report schema `cyclemodel.report.v1` (adding
@@ -170,7 +191,7 @@ are absent and keep the JSON report schema `cyclemodel.report.v1` (adding
 
 ```
 hz <scaled> | default <cycles>
-fetch <width_bits> <buffer_bytes> <overlap_exec> <branch_flushes> <base_latency> <bus_width_bits>
+fetch <width_bits> <buffer_bytes> <overlap_exec> <branch_flushes> <base_latency> <bus_width_bits> [<branch_overlaps_data>]
 wait <base> <size> <fetch_ws> <data_ws> [<width_bits> <prefetch>]
 param <name> <min> <max>
 param_meta <name> <kind> <doc_lo> <doc_hi> <cal_lo> <cal_hi> <assumed> <has_doc> <has_cal>
@@ -180,12 +201,15 @@ rule <name>
   branch <expr> | mem | redirect
 end
 pair <name>
-  prev <rule>... | next <rule>... | discount <cycles> | independent
+  prev <rule>... | next <rule>... | discount <cycles> | penalty <cycles>
+  independent | dependent | on_prev
 end
 ```
 
-Legacy `.tm` files containing only `wait` (4 fields) and rules without
-`redirect` remain valid; malformed directives are rejected by the loader.
+Legacy `.tm` files containing only `wait` (4 fields), six-field `fetch` lines
+and rules without `redirect` remain valid; the optional seventh `fetch` field
+enables `branch_overlaps_data` (emitted only when true).  Malformed directives
+are rejected by the loader.
 
 ## Calibration
 

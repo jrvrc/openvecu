@@ -5,7 +5,7 @@
 # Reproducible build for openvecu's fast checks and Level 4 demo.
 # Pinned inputs (see scripts/setup.sh): Ubuntu 24.04 apt RISC-V toolchain/Verilator,
 # QEMU 11.1.4 with patches/qemu-11.1.4/ applied via git am,
-# PicoRV32 ef203c2, Ibex 741f02a, FuseSoC 2.4.3.
+# PicoRV32 ef203c2, Ibex 741f02a, Hazard3 8af9929, FuseSoC 2.4.3.
 #
 # Default image (no SystemC/SIL Kit, since they are not redistributed):
 #   docker build -t openvecu -f Containerfile .

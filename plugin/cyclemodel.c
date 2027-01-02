@@ -44,8 +44,9 @@
  *                              the bound= option selects min, mid or max
  *   wait <base> <size> <fetch_ws> <data_ws> [<width_bits> <prefetch>]
  *   fetch <width_bits> <buffer_bytes> <overlap_exec> <branch_flushes>
- *         <base_latency> <bus_width_bits>   two-cursor fetch/exec model; when
- *                            absent the legacy flat fetch wait state path is used
+ *         <base_latency> <bus_width_bits> [<branch_overlaps_data>]
+ *                            two-cursor fetch/exec model; when absent the legacy
+ *                            flat fetch wait state path is used
  *   param_meta <name> <kind> <doc_lo> <doc_hi> <cal_lo> <cal_hi>
  *              <assumed> <has_doc> <has_cal>   provenance metadata for a param
  *   rule <name>
@@ -64,11 +65,16 @@
  *     redirect               instruction redirects control flow (jump/branch)
  *   end
  *   pair <name>              pipelining of neighbouring instructions
- *     prev <rule>...         rules of the first instruction
- *     next <rule>...         rules of the following instruction
+ *     prev <rule>...         rules of the first instruction (or "*")
+ *     next <rule>...         rules of the following instruction (or "*")
  *     discount <cycles>      cycles removed from the following instruction
- *     independent            only if the following instruction's address does
- *                            not use the first instruction's destination register
+ *     penalty <cycles>       cycles added to the following instruction
+ *     independent            only if the following instruction does not use the
+ *                            first instruction's destination as an address
+ *     dependent              only if the following instruction uses the first
+ *                            instruction's destination as a source operand
+ *     on_prev                apply discount/penalty to the first instruction
+ *                            (same TB; cross-TB falls back to the next one)
  *   end
  *
  * Copyright (c) 2026 jrvrc
@@ -380,17 +386,23 @@ typedef struct {
 
 /*
  * Pairing: an instruction of class `next` that directly follows one of class
- * `prev` costs `discount` cycles less, optionally only if it does not use the
- * destination register of the first instruction to compute its address
- * (load/store pipelining).  Pairing works both inside a TB and across a TB
- * boundary (the latter is carried in per-vCPU scoreboard state at runtime).
+ * `prev` costs `discount` cycles less (or `penalty` more), optionally only if
+ * it does / does not use the previous instruction's destination.  A "*" entry
+ * matches every rule, including the default cost.  Pairing works both inside a
+ * TB and across a TB boundary (the latter is carried in per-vCPU scoreboard
+ * state at runtime).
  */
 typedef struct {
     char *name;
     GPtrArray *prev_names, *next_names;   /* rule names, resolved after loading */
     GPtrArray *prev, *next;               /* Rule * */
     uint64_t discount;
+    uint64_t penalty;
     bool independent;
+    bool dependent;
+    bool on_prev;
+    bool any_prev;
+    bool any_next;
 } Pair;
 
 typedef struct {
@@ -406,6 +418,7 @@ typedef struct {
     uint32_t buffer_bytes;
     bool overlap_exec;
     bool branch_flushes;
+    bool branch_overlaps_data;
     uint32_t base_latency;
     uint32_t bus_width_bits;
 } FetchConfig;
@@ -435,6 +448,9 @@ typedef struct {
     bool have_last;
     bool redirect_pending;
     bool have_word;
+    uint8_t data_overlap_credit;   /* one hidden data wait before a redirect */
+    const Rule *data_overlap_rule; /* mem instruction that granted the credit */
+    int data_overlap_window;
 } FetchState;
 
 typedef struct {
@@ -502,6 +518,7 @@ typedef struct {
     const Rule *rule;
     int window;
     bool mem_rule;
+    bool overlap_next;
 } MemData;
 
 struct CrossEnterData {
@@ -535,6 +552,7 @@ typedef struct {
     uint64_t taken_driven, taken_min, taken_max;
     int window;
     const Pair *pair;
+    bool overlap_next;
 } InsnPlan;
 
 typedef int (*shutdown_get_fn)(void);
@@ -559,7 +577,8 @@ static char *model_core;
 static GHashTable *unmatched;     /* text of instructions that used the default cost */
 static bool has_branch_rules;
 static bool any_data_wait;
-static bool pairs_need_independent;
+static bool pairs_need_text;
+static bool pairs_any_next;
 static bool time_frozen;
 static bool end_frozen;
 static shutdown_get_fn shutdown_requested_fn;
@@ -994,6 +1013,22 @@ static void fetch_instruction(unsigned int vcpu_index, vCPUState *st,
     if (sz == 0) {
         sz = 1;
     }
+    /* The first data wait state of a memory instruction immediately before an
+     * independent redirect overlaps the redirect bubble; undo that double
+     * count for an unconditional jump (conditional branches are handled when
+     * the taken/not-taken outcome is known at the next TB). */
+    if (fetch_cfg.branch_overlaps_data && fs->data_overlap_credit &&
+        rule && rule->redirect && !rule->branch) {
+        fs->data_overlap_credit = 0;
+        if (fs->exec_cycle > 0) {
+            fs->exec_cycle--;
+        }
+        /* The credit belongs to the earlier memory instruction's data wait;
+         * subtract there so its rule/window totals stay consistent. */
+        add_cost_runtime(vcpu_index, UINT64_MAX, UINT64_MAX, UINT64_MAX,
+                         fs->data_overlap_window, fs->data_overlap_rule);
+        fs->data_overlap_rule = NULL;
+    }
 
     if (fetch_buffered()) {
         int64_t ready = 0;
@@ -1110,6 +1145,11 @@ static void fetch_instruction(unsigned int vcpu_index, vCPUState *st,
     fs->last_pc = pc;
     fs->last_sz = sz;
     fs->have_last = true;
+    /* Unconditional jumps (jal/jalr) always flush the prefetched path, even
+     * when the target happens to be the sequential next instruction. */
+    if (fetch_buffered() && rule && rule->redirect && !rule->branch) {
+        fs->redirect_pending = true;
+    }
 }
 
 static void fetch_note_branch_taken(unsigned int vcpu_index, vCPUState *st,
@@ -1144,16 +1184,35 @@ static void tb_start_cb(unsigned int vcpu_index, void *udata)
     }
     if (b) {
         if (pc != b->fallthrough) {
+            BranchData adjusted;
+            const BranchData *use = b;
+            if (fetch_cfg.enabled && fetch_cfg.branch_overlaps_data &&
+                st->fetch.data_overlap_credit) {
+                st->fetch.data_overlap_credit = 0;
+                adjusted = *b;
+                if (adjusted.taken_driven) {
+                    adjusted.taken_driven--;
+                }
+                if (adjusted.taken_min) {
+                    adjusted.taken_min--;
+                }
+                if (adjusted.taken_max) {
+                    adjusted.taken_max--;
+                }
+                use = &adjusted;
+            }
             if (!track_min && !track_max && !timectl && !rp_mode &&
-                b->window < 0 && !track_rules) {
-                st->cycles += b->taken_driven;
-                if (track_spread && b->taken_max != b->taken_min) {
-                    st->spread += b->taken_max - b->taken_min;
+                use->window < 0 && !track_rules) {
+                st->cycles += use->taken_driven;
+                if (track_spread && use->taken_max != use->taken_min) {
+                    st->spread += use->taken_max - use->taken_min;
                 }
             } else {
-                add_branch_taken(vcpu_index, st, b);
+                add_branch_taken(vcpu_index, st, use);
             }
-            fetch_note_branch_taken(vcpu_index, st, b);
+            fetch_note_branch_taken(vcpu_index, st, use);
+        } else if (fetch_cfg.enabled) {
+            st->fetch.data_overlap_credit = 0;
         }
         st->pending_branch_ptr = 0;
     }
@@ -1276,6 +1335,11 @@ static void mem_cb(unsigned int vcpu_index, qemu_plugin_meminfo_t info,
         if (fetch_cfg.enabled) {
             vCPUState *st = vcpu_state(vcpu_index);
             st->fetch.exec_cycle += cost;
+            if (fetch_cfg.branch_overlaps_data && md && md->overlap_next) {
+                st->fetch.data_overlap_credit = 1;
+                st->fetch.data_overlap_rule = md->rule;
+                st->fetch.data_overlap_window = md->window;
+            }
         }
     }
     if (marker_addr != UINT64_MAX && vaddr == marker_addr &&
@@ -1393,12 +1457,17 @@ static void cross_enter_cb(unsigned int vcpu_index, void *udata)
     if (!pair) {
         return;
     }
-    disc = pair->discount;
-    dd = -(int64_t)(d->base_driven < disc ? d->base_driven : disc);
-    dm = has_range_params ?
-        -(int64_t)(d->base_min < disc ? d->base_min : disc) : dd;
-    dx = has_range_params ?
-        -(int64_t)(d->base_max < disc ? d->base_max : disc) : dd;
+    if (pair->penalty) {
+        dd = (int64_t)pair->penalty;
+        dm = dx = dd;
+    } else {
+        disc = pair->discount;
+        dd = -(int64_t)(d->base_driven < disc ? d->base_driven : disc);
+        dm = has_range_params ?
+            -(int64_t)(d->base_min < disc ? d->base_min : disc) : dd;
+        dx = has_range_params ?
+            -(int64_t)(d->base_max < disc ? d->base_max : disc) : dd;
+    }
     if (!dd && !dm && !dx) {
         return;
     }
@@ -1563,6 +1632,140 @@ static bool address_uses(const char *text, const char *reg)
     return used;
 }
 
+/* Branch/pseudo instructions whose first operand is a source, not a
+ * destination, so it must be inspected for dependencies. */
+static bool first_operand_is_source(const char *text)
+{
+    static const char *const names[] = {
+        "beq", "bne", "blt", "bge", "bltu", "bgeu",
+        "beqz", "bnez", "blez", "bgez", "bltz", "bgtz",
+        "ble", "bgt", "bleu", "bgtu", "bgt", "jr", "ret",
+        "c.beqz", "c.bnez", "c.jr", "c.jalr", NULL
+    };
+    const char *p = text;
+    size_t n;
+
+    while (isspace((unsigned char)*p)) {
+        p++;
+    }
+    n = strcspn(p, " \t");
+    for (int i = 0; names[i]; i++) {
+        if (strlen(names[i]) == n && !g_ascii_strncasecmp(p, names[i], n)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Mnemonic of a disassembly string (allocated) or NULL. */
+static char *mnemonic_of(const char *text)
+{
+    const char *p = text;
+    size_t n;
+
+    while (isspace((unsigned char)*p)) {
+        p++;
+    }
+    n = strcspn(p, " \t");
+    return g_ascii_strdown(g_strndup(p, n), -1);
+}
+
+/* Does this RISC-V instruction write a result to its first operand?  Stores,
+ * branches, jumps and system instructions do not produce a register result. */
+static bool instruction_writes_rd(const char *text)
+{
+    static const char *const no_dest[] = {
+        "j", "jr", "ret", "nop", "ecall", "ebreak", "mret", "sret", "wfi",
+        "fence", "fence.i", "sfence.vma", "sw", "sh", "sb", "sd", "sc.w",
+        "sc.d", "c.sw", "c.swsp", "c.sd", "c.sdsp", "c.j", "c.jr",
+        "c.ebreak", "c.nop", NULL
+    };
+    g_autofree char *mn = mnemonic_of(text);
+    if (!mn || !*mn || first_operand_is_source(text)) {
+        return false;
+    }
+    for (int i = 0; no_dest[i]; i++) {
+        if (!strcmp(mn, no_dest[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Does the token stream contain register `reg` as a whole operand token? */
+static bool tokens_use_register(const char *s, const char *reg)
+{
+    size_t rlen;
+    if (!s || !reg || !*reg) {
+        return false;
+    }
+    rlen = strlen(reg);
+    while (*s) {
+        const char *p;
+        if (*s == '#') {
+            break;
+        }
+        if (!isalnum((unsigned char)*s) && *s != '_') {
+            s++;
+            continue;
+        }
+        p = s;
+        while (isalnum((unsigned char)*p) || *p == '_') {
+            p++;
+        }
+        if ((size_t)(p - s) == rlen &&
+            !g_ascii_strncasecmp(s, reg, rlen)) {
+            return true;
+        }
+        s = p;
+    }
+    return false;
+}
+
+/* Does the following instruction read the register produced by the previous
+ * instruction?  The first operand is the destination for most RISC-V
+ * instructions, so it is skipped; branches use it as a source, and stores use
+ * it as store data (which the Hazard3 pipeline bypasses in M, so it is not a
+ * load-use dependency).  Address operands in parentheses occur after the
+ * first comma and are therefore included. */
+static bool dependent_uses(const char *text, const char *prev_dest)
+{
+    const char *p;
+    const char *ops;
+    size_t mnlen;
+    g_autofree char *mn = NULL;
+
+    if (!text || !prev_dest || !*prev_dest) {
+        return false;
+    }
+    p = text;
+    while (isspace((unsigned char)*p)) {
+        p++;
+    }
+    mnlen = strcspn(p, " \t");
+    mn = g_ascii_strdown(g_strndup(p, mnlen), -1);
+    ops = p + mnlen;
+    while (isspace((unsigned char)*ops)) {
+        ops++;
+    }
+    /* ret / c.jr? are pseudo-instructions whose implicit source is ra
+     * (c.jr has an explicit operand and is in the source list). */
+    if (!strcmp(mn, "ret")) {
+        return !g_ascii_strcasecmp(prev_dest, "ra");
+    }
+    if (!first_operand_is_source(text)) {
+        const char *comma = strchr(ops, ',');
+        if (!comma) {
+            /* jalr rs1 shorthand reads rs1; all other comma-less forms have
+             * no register source operands. */
+            return !strcmp(mn, "jalr") &&
+                tokens_use_register(ops, prev_dest);
+        }
+        ops = comma + 1;
+    }
+    return tokens_use_register(ops, prev_dest);
+}
+
 static bool in_list(GPtrArray *list, const Rule *r)
 {
     for (guint i = 0; i < list->len; i++) {
@@ -1576,17 +1779,55 @@ static bool in_list(GPtrArray *list, const Rule *r)
 static const Pair *match_pair(const Rule *prev, const Rule *rule,
                               const char *prev_dest, const char *text)
 {
-    if (!prev || !rule) {
+    if (!prev) {
         return NULL;
     }
     for (guint i = 0; i < pairs->len; i++) {
         const Pair *p = g_ptr_array_index(pairs, i);
-        if (in_list(p->prev, prev) && in_list(p->next, rule) &&
-            !(p->independent && text && address_uses(text, prev_dest))) {
-            return p;
+        if (!p->any_prev && !in_list(p->prev, prev)) {
+            continue;
         }
+        if (!p->any_next && (!rule || !in_list(p->next, rule))) {
+            continue;
+        }
+        if (p->independent && text && address_uses(text, prev_dest)) {
+            continue;
+        }
+        if (p->dependent && !dependent_uses(text, prev_dest)) {
+            continue;
+        }
+        return p;
     }
     return NULL;
+}
+
+/* Apply a pair's penalty/discount to a translated instruction plan. */
+static void apply_pair_to_plan(InsnPlan *t, const Pair *pair)
+{
+    if (!t || !pair) {
+        return;
+    }
+    if (pair->penalty) {
+        t->base_driven += pair->penalty;
+        t->base_min += pair->penalty;
+        t->base_max += pair->penalty;
+        t->fixed_driven += pair->penalty;
+        t->fixed_min += pair->penalty;
+        t->fixed_max += pair->penalty;
+    } else {
+        t->base_driven = t->base_driven > pair->discount ?
+            t->base_driven - pair->discount : 0;
+        t->base_min = t->base_min > pair->discount ?
+            t->base_min - pair->discount : 0;
+        t->base_max = t->base_max > pair->discount ?
+            t->base_max - pair->discount : 0;
+        t->fixed_driven = t->fixed_driven > pair->discount ?
+            t->fixed_driven - pair->discount : 0;
+        t->fixed_min = t->fixed_min > pair->discount ?
+            t->fixed_min - pair->discount : 0;
+        t->fixed_max = t->fixed_max > pair->discount ?
+            t->fixed_max - pair->discount : 0;
+    }
 }
 
 static bool plan_boundary(const InsnPlan *p)
@@ -1762,14 +2003,21 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
         trace_n = have_n ? nval : -1;
 
         pair = match_pair(prev_rule, rule, prev_dest, text);
-        if (pair && !dynamic) {
-            bdr = bdr > pair->discount ? bdr - pair->discount : 0;
-            bmn = bmn > pair->discount ? bmn - pair->discount : 0;
-            bmx = bmx > pair->discount ? bmx - pair->discount : 0;
+        if (pair && !dynamic && !pair->on_prev) {
+            if (pair->penalty) {
+                bdr += pair->penalty;
+                bmn += pair->penalty;
+                bmx += pair->penalty;
+            } else {
+                bdr = bdr > pair->discount ? bdr - pair->discount : 0;
+                bmn = bmn > pair->discount ? bmn - pair->discount : 0;
+                bmx = bmx > pair->discount ? bmx - pair->discount : 0;
+            }
         }
         prev_rule = rule;
         g_free(prev_dest);
-        prev_dest = text ? first_operand(text) : NULL;
+        prev_dest = (text && instruction_writes_rd(text)) ?
+            first_operand(text) : NULL;
 
         wr = find_region(pc);
         if (wr) {
@@ -1821,6 +2069,11 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
         }
         p->window = find_window(pc);
         p->pair = pair;
+        if (pair && !dynamic && pair->on_prev && i > 0 &&
+            !plans[i - 1].dynamic) {
+            apply_pair_to_plan(&plans[i - 1], pair);
+            plans[i - 1].pair = pair;
+        }
 
         if (p->branch) {
             p->taken_driven = (uint64_t)eval_bound(rule->taken_expr, 0, bound);
@@ -1851,7 +2104,7 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
             fprintf(stderr, "TRANS 0x%" PRIx64 " %-28s rule=%s cost=%" PRIu64 "%s n=%" PRId64 "%s\n",
                     pc, text ? text : "?", rule ? rule->name : "<default>",
                     p->fixed_driven, dynamic ? " (dynamic)" : "", trace_n,
-                    pair ? " (paired)" : "");
+                    pair ? (pair->on_prev ? " (paired prev)" : " (paired)") : "");
         }
 
         if (!rule && track_rules) {
@@ -1860,6 +2113,25 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
         }
     }
     g_free(prev_dest);
+
+    /* A memory instruction immediately before an independent redirect can
+     * have its first data wait state overlap the redirect bubble. */
+    for (size_t i = 0; i + 1 < n; i++) {
+        InsnPlan *p = &plans[i];
+        InsnPlan *q = &plans[i + 1];
+        if (!fetch_cfg.enabled || !fetch_cfg.branch_overlaps_data ||
+            !p->rule || !p->rule->mem || !q->rule || !q->rule->redirect) {
+            continue;
+        }
+        bool dep = false;
+        if (p->text && q->text && instruction_writes_rd(p->text)) {
+            g_autofree char *dest = first_operand(p->text);
+            dep = dependent_uses(q->text, dest);
+        }
+        if (!dep) {
+            p->overlap_next = true;
+        }
+    }
 
     /* Second pass: emit coalesced straight-line segments and callbacks. */
     size_t i = 0;
@@ -1958,8 +2230,9 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
                 }
             }
 
-            if (k == 0 && pairs->len && !p->dynamic && p->rule &&
-                p->rule->in_pair_next) {
+            if (k == 0 && pairs->len && !p->dynamic &&
+                (pairs_any_next ||
+                 (p->rule && p->rule->in_pair_next))) {
                 CrossEnterData *d = g_new0(CrossEnterData, 1);
                 d->rule = p->rule;
                 d->pc = p->pc;
@@ -1968,7 +2241,7 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
                 d->base_max = p->base_max;
                 d->fetch_ws = p->fetch_ws;
                 d->window = p->window;
-                d->text = (pairs_need_independent && p->text) ?
+                d->text = (pairs_need_text && p->text) ?
                     g_strdup(p->text) : NULL;
                 qemu_plugin_register_vcpu_insn_exec_cb(
                     p->insn, cross_enter_cb, QEMU_PLUGIN_CB_NO_REGS, d);
@@ -2022,6 +2295,7 @@ static void vcpu_tb_trans(struct qemu_plugin_tb *tb, void *udata)
                 m->rule = p->rule;
                 m->window = p->window;
                 m->mem_rule = p->rule && p->rule->mem;
+                m->overlap_next = p->overlap_next;
                 qemu_plugin_register_vcpu_mem_cb(
                     p->insn, mem_cb, QEMU_PLUGIN_CB_NO_REGS,
                     p->mem_rw, m);
@@ -2120,12 +2394,13 @@ static void write_json_report(uint64_t total, uint64_t tmin, uint64_t tmax,
     fprintf(f, "    \"fetch\": {\"enabled\": %s, \"width_bits\": %u, "
             "\"buffer_bytes\": %u, \"overlap_exec\": %s, "
             "\"branch_flushes\": %s, \"base_latency\": %u, "
-            "\"bus_width_bits\": %u},\n",
+            "\"bus_width_bits\": %u, \"branch_overlaps_data\": %s},\n",
             fetch_cfg.enabled ? "true" : "false",
             fetch_cfg.width_bits, fetch_cfg.buffer_bytes,
             fetch_cfg.overlap_exec ? "true" : "false",
             fetch_cfg.branch_flushes ? "true" : "false",
-            fetch_cfg.base_latency, fetch_cfg.bus_width_bits);
+            fetch_cfg.base_latency, fetch_cfg.bus_width_bits,
+            fetch_cfg.branch_overlaps_data ? "true" : "false");
     fprintf(f, "    \"params\": [");
     for (guint i = 0; i < params->len; i++) {
         const Param *p = &g_array_index(params, Param, i);
@@ -2413,15 +2688,27 @@ static bool resolve_pairs(const char *path)
 {
     for (guint i = 0; i < pairs->len; i++) {
         Pair *p = g_ptr_array_index(pairs, i);
-        pairs_need_independent |= p->independent;
+        pairs_need_text |= p->independent || p->dependent;
         for (int side = 0; side < 2; side++) {
             GPtrArray *names = side ? p->next_names : p->prev_names;
             GPtrArray *out = side ? p->next : p->prev;
             for (guint k = 0; k < names->len; k++) {
-                const Rule *r = rule_by_name(g_ptr_array_index(names, k));
+                const char *name = g_ptr_array_index(names, k);
+                const Rule *r;
+                if (!strcmp(name, "*")) {
+                    if (side) {
+                        p->any_next = true;
+                        pairs_any_next = true;
+                        continue;
+                    }
+                    fprintf(stderr, "cyclemodel: %s: pair '%s': wildcard only supported in next\n",
+                            path, p->name);
+                    return false;
+                }
+                r = rule_by_name(name);
                 if (!r) {
                     fprintf(stderr, "cyclemodel: %s: pair '%s' refers to unknown rule '%s'\n",
-                            path, p->name, (char *)g_ptr_array_index(names, k));
+                            path, p->name, name);
                     return false;
                 }
                 if (side) {
@@ -2533,10 +2820,10 @@ static bool load_model(const char *path)
         } else if (!strcmp(kw, "default")) {
             default_cycles = g_ascii_strtoull(rest, NULL, 0);
         } else if (!strcmp(kw, "fetch")) {
-            unsigned fw, fb, fo, ffl, fl, bw;
-            if (sscanf(rest, "%u %u %u %u %u %u",
-                       &fw, &fb, &fo, &ffl, &fl, &bw) != 6 ||
-                fw == 0 || fw % 8 != 0) {
+            unsigned fw, fb, fo, ffl, fl, bw, bo = 0;
+            int nf = sscanf(rest, "%u %u %u %u %u %u %u",
+                            &fw, &fb, &fo, &ffl, &fl, &bw, &bo);
+            if ((nf != 6 && nf != 7) || fw == 0 || fw % 8 != 0) {
                 goto bad;
             }
             fetch_cfg.enabled = true;
@@ -2546,6 +2833,7 @@ static bool load_model(const char *path)
             fetch_cfg.branch_flushes = ffl != 0;
             fetch_cfg.base_latency = fl;
             fetch_cfg.bus_width_bits = bw ? bw : fw;
+            fetch_cfg.branch_overlaps_data = bo != 0;
         } else if (!strcmp(kw, "wait")) {
             WaitRegion r;
             unsigned wb = 32, pf = 0;
@@ -2610,8 +2898,14 @@ static bool load_model(const char *path)
             }
         } else if (cur_pair && !strcmp(kw, "discount")) {
             cur_pair->discount = g_ascii_strtoull(rest, NULL, 0);
+        } else if (cur_pair && !strcmp(kw, "penalty")) {
+            cur_pair->penalty = g_ascii_strtoull(rest, NULL, 0);
         } else if (cur_pair && !strcmp(kw, "independent")) {
             cur_pair->independent = true;
+        } else if (cur_pair && !strcmp(kw, "dependent")) {
+            cur_pair->dependent = true;
+        } else if (cur_pair && !strcmp(kw, "on_prev")) {
+            cur_pair->on_prev = true;
         } else if (!strcmp(kw, "rule")) {
             cur = g_new0(Rule, 1);
             cur->name = g_strdup(rest);

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Hazard3 timing description.  Kept as the stable entry point; the core timing
+# lives in models/core/ and the SoC memory overlay in models/soc/.
+extends = "soc/hazard3.toml"

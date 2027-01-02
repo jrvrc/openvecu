@@ -48,7 +48,7 @@ Facts come from primary sources (links inline). Items marked **[UNVERIFIED]** co
 | **Renode** (Antmicro) | Instruction-based, MIPS-scaled, deterministic | TCP/native `renode_bridge` to SystemC, Verilator/DPI | Arm, RISC-V | MIT | `renode_run_for` via ExternalControl: SIL Kit is the time master |
 | Arm FVP / Fast Models | Functionally accurate, not cycle accurate | SystemC interfaces (Fast Models) | Arm Corstone | Ecosystem FVPs free; Fast Models commercial | **[UNVERIFIED]** |
 | Arm Cycle Models / DesignStart Eval | Cycle accurate | SystemC wrapper (recollection) **[UNVERIFIED]** | Arm M-profile | Free eval EULA, commercial beyond | Clock per step, once wrapped |
-| Verilator + RTL core | **Cycle accurate** | `--sc` SC_MODULE or C++ wrapper | RV32 (Ibex, CV32E40P, VeeR, VexRiscv); Arm DesignStart | LGPL/Artistic (Verilator); Apache/Solderpad/MIT cores | Toggle the clock for `duration / period` cycles per step |
+| Verilator + RTL core | **Cycle accurate** | `--sc` SC_MODULE or C++ wrapper | RV32 (Ibex, Hazard3, CV32E40P, VeeR, VexRiscv); Arm DesignStart | LGPL/Artistic (Verilator); Apache/Solderpad/MIT cores | Toggle the clock for `duration / period` cycles per step |
 | riscv-vp / riscv-vp++ | Instruction-based + TLM delays | Native SystemC (LT) | RV32/64 | MIT | `sc_start(duration)` per step |
 | gem5 | Cycle-approximate | SystemC kernel + TLM bridge in tree | A-class Arm only (no M-profile found) | BSD-3 | Not evaluated; poor fit |
 | simavr / avr8js / rp2040js | Instruction/cycle level, single MCU | Library API | AVR / RP2040 | GPL-3 / MIT / MIT | Step API |
@@ -88,6 +88,7 @@ Facts come from primary sources (links inline). Items marked **[UNVERIFIED]** co
 | Core | Licence | Status |
 |---|---|---|
 | lowRISC Ibex | Apache-2.0 | active |
+| Hazard3 (Wren6991) | Apache-2.0 | active, 3-stage RV32I+M |
 | OpenHW CV32E40P | Solderpad 0.51 | push 2026-11 |
 | OpenHW CV32E40X | Solderpad 0.51 (assumed) | stale (2024-11) |
 | PicoRV32 | ISC | **archived** |

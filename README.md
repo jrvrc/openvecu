@@ -36,9 +36,10 @@ with an exact cycle timestamp.*
   1.98×–2.43× across local validation runs).
 - **Datasheet accuracy, not fitting:** after the two-cursor fetch/exec model,
   PicoRV32 is **0.000 %** total/worst error at all five fetch/data wait-state
-  points; Ibex is **0.162 %** worst at 2/3 and **0.011 %** worst at 4/4, with
-  its documented 37-vs-38 divide mismatch left visible and automatically
-  flagged by `scripts/calibrate.py`.
+  points; Ibex is **0.162 %** worst at 2/3 and **0.011 %** worst at 4/4;
+  Hazard3 matches the RTL exactly on every non-divide workload at 0/0, 0/1,
+  1/0 and 4/4 (worst 0.674 % at 2/3), while its documented 18-vs-19 divide
+  mismatch is left visible and recorded separately as `calibrated_cycles`.
 - **Fast plugin:** RISC-V steady-state `timectl=off` throughput improved from
   **47.810 → 49.893 MIPS** (+4.4 %) over 55,800,035 guest instructions on
   `fw/bench_loop.elf`; stock QEMU is 54.825 MIPS and `timectl=on` stays paced
@@ -48,8 +49,8 @@ with an exact cycle timestamp.*
   the plugin and QEMU patches; Apache-2.0 for models, peers, firmware, scripts,
   docs and CI.
 
-**Note:** PicoRV32 and Ibex are reference examples that prove the method — not
-a closed list of supported chips.
+**Note:** PicoRV32, Ibex and Hazard3 are reference examples that prove the
+method — not a closed list of supported chips.
 
 | Headline result | Measured value |
 |---|---|
@@ -58,6 +59,7 @@ a closed list of supported chips.
 | Level 4 speed probe | 3.186 s simulated in 1.354 s wall = **2.35×** (`timectl=off`, PicoRV32 + wait=2:2 + SystemC peer) |
 | PicoRV32 wait-state sweep | worst error 11.225 % → **0.000 %** (all 5 points exact) |
 | Ibex wait-state sweep | worst error 20.749 % → **0.162 %** (2/3); 15.882 % → **0.011 %** (4/4); 1/0 total −2.369 % → **0.000 %** |
+| Hazard3 wait-state sweep | worst error 19.968 % → **0.674 %** (2/3, fib); max 3.641 % (1/0, documented divide mismatch); non-divide exact at 0/0, 0/1, 1/0, 4/4 |
 | RISC-V steady speed | 47.810 → **49.893 MIPS** (+4.4 %), 55,800,035 instructions |
 | QEMU patch footprint | 2 patches, 7 files, +935/−0, `target/` `tcg/` `accel/` `softmmu/` `vl.c` untouched |
 
@@ -72,17 +74,17 @@ All options below run unmodified target ELF binaries. The table compares timing 
 | **QBox (libqemu) / `Xilinx/qemu` Remote-Port** | QEMU `-icount` flat by default; none | Full TLM-2.0 / SystemC (IRQ, DMA, time sync) | Heavy out-of-tree fork; BSD-3/MIT wrapper + GPL-2.0 QEMU | SoC/TLM-2.0 virtual platforms |
 | **Commercial Level 4 VDKs** (e.g. Synopsys, Cadence, vendor Fast Models) | Vendor-backed, up to cycle-approx./accurate; proprietary / NDA | Production TLM-2.0, CAN/Eth, tooling | N/A; expensive per seat, NDA | OEM sign-off and production virtual ECUs |
 | **Verilator RTL** | Cycle-exact ground truth (if RTL exists); exact | Native RTL / testbench | N/A; permissive | Open cores when trading speed for 100 % accuracy |
-| **openvecu** (this repo) | Unmodified ELF; datasheet 2-cursor fetch/exec (0.000 % PicoRV32, ≤0.162 % Ibex); explicit `[min, max]` bounds + hashed page refs | SystemC TLM-2.0 + SIL Kit bridge via minimal `rp_proxy` | 2 commits / +935 lines / 0 core edits; GPL-2.0-or-later QEMU side / Apache-2.0 tooling | Fast, open, timing-aware Level 4 vECUs and CI without NDAs |
+| **openvecu** (this repo) | Unmodified ELF; datasheet 2-cursor fetch/exec (0.000 % PicoRV32, ≤0.162 % Ibex, ≤0.674 % non-divide Hazard3); explicit `[min, max]` bounds + hashed page refs | SystemC TLM-2.0 + SIL Kit bridge via minimal `rp_proxy` | 2 commits / +935 lines / 0 core edits; GPL-2.0-or-later QEMU side / Apache-2.0 tooling | Fast, open, timing-aware Level 4 vECUs and CI without NDAs |
 
 *Trade-offs at a glance:* `openvecu` is **not** trying to replace Renode's 800+ peripheral library, Verilator's cycle-exact RTL ground truth, or NDA-backed commercial VDKs for sign-off. It fills the gap between timing-blind open emulators and expensive commercial models when you want unmodified target binaries, transparent datasheet-backed timing with explicit uncertainty bounds, and closed-loop SystemC/SIL Kit co-simulation on mainline QEMU.
 
 ## Wait-state accuracy vs. Verilator RTL
 
 Same firmware, same Verilator RTL markers, same `wait=0x80000000:0x100000:F:D`
-on both sides (`CORE=picorv32|ibex bash scripts/sweep.sh`). Errors are over the
-ten marker intervals; "worst" is the worst per-workload absolute error.
-Baseline is the zero-wait instruction-only model; current adds the two-cursor
-fetch/exec wait-state model.
+on both sides (`CORE=picorv32|ibex|hazard3 bash scripts/sweep.sh`). Errors are
+over the ten marker intervals; "worst" is the worst per-workload absolute
+error. Baseline is the zero-wait instruction-only model; current adds the
+two-cursor fetch/exec wait-state model.
 
 | Core | fetch/data | RTL total cycles | baseline total / worst | current total / worst |
 |---|---|---:|---:|---:|
@@ -96,14 +98,24 @@ fetch/exec wait-state model.
 | Ibex | 0 / 1 | 47786 | +0.082 % / 1.623 % | +0.082 % / 1.623 % |
 | Ibex | 2 / 3 | 112260 | +1.387 % / 20.749 % | **−0.015 % / 0.162 %** |
 | Ibex | 4 / 4 | 185397 | −5.059 % / 15.882 % | **−0.001 % / 0.011 %** |
+| Hazard3 | 0 / 0 | 34408 | −0.113 % / 2.669 % | **−0.113 % / 2.669 %** |
+| Hazard3 | 1 / 0 | 66974 | −5.078 % / 12.316 % | **−0.116 % / 3.641 %** |
+| Hazard3 | 0 / 1 | 37881 | +0.739 % / 7.129 % | **−0.103 % / 2.668 %** |
+| Hazard3 | 2 / 3 | 100338 | +3.802 % / 19.968 % | **−0.005 % / 2.763 %** |
+| Hazard3 | 4 / 4 | 166485 | −0.079 % / 12.463 % | **−0.047 % / 1.864 %** |
 
 The remaining Ibex zero-wait residual is the single documented divide mismatch;
 the mixed-wait residuals are small redirect/refill differences in the generic
-prefetch model. `[fetch]`/`[bus]` values are architectural assumptions marked
-`assumed = true` — PicoRV32's single-word prefetch overlapping multi-cycle ALU
-execution, Ibex's 2-stage pipeline and 3-word prefetch FIFO, and the
-harness/board memory protocol — and were **not** fitted to Verilator. Caches,
-branch predictors, dual issue and bus contention are not modeled.
+prefetch model. The Hazard3 residual is its documented 18-vs-19 divide timing
+(the model runs at the documented lower bound by default; `bound=max` selects
+the RTL-calibrated upper bound, and all non-divide workloads are exact except
+call +0.082 % and fib +0.674 % at 2/3). `[fetch]`/`[bus]` values are
+architectural assumptions marked `assumed = true` — PicoRV32's single-word
+prefetch overlapping multi-cycle ALU execution, Ibex's 2-stage pipeline and
+3-word prefetch FIFO, Hazard3's 3-stage pipeline with its 2-entry 32-bit
+prefetch FIFO and AHB5 ports, and the harness/board memory protocol — and were
+**not** fitted to Verilator. Caches, branch predictors, dual issue and bus
+contention are not modeled.
 
 ## Plugin speed: before vs. after instruction coalescing
 
@@ -225,7 +237,8 @@ bash scripts/setup.sh        # stages: tools qemu rtl-sources ibex-sources \
 ```
 
 `scripts/setup.sh` pins **QEMU 11.1.4**, PicoRV32 at
-`ef203c2`, Ibex at `741f02a`, and FuseSoC 2.4.3, and skips stages already done.
+`ef203c2`, Ibex at `741f02a`, Hazard3 at `8af9929`, and FuseSoC 2.4.3, and
+skips stages already done.
 It fetches into this directory or `$HOME/local`; nothing needs root beyond the
 system packages. On a fresh QEMU tarball, the `qemu` stage initialises a local
 git baseline and applies `patches/qemu-11.1.4/*.patch` via `git am`.
@@ -351,11 +364,15 @@ a WCET certification tool. Known limitations:
   entry/exit timing. `[fetch]`/`[bus]` parameters are architectural assumptions
   (`assumed = true`), not fitted constants; the two-cursor model approximates
   prefetch/redirect behavior (Ibex residual worst 0.162 % at 2/3 and 0.011 % at
-  4/4).
-- **Ibex divide discrepancy:** the manual's stall table yields 38 cycles while
-  RTL takes 37; the model keeps the documented value and `calibrate.py` flags
-  the one-cycle difference (`calibrated_cycles` is recorded separately, never
-  overwriting documented bounds).
+  4/4; Hazard3 non-divide residual worst 0.674 % at 2/3 and exact elsewhere).
+- **Divide discrepancies:** the Ibex manual's stall table yields 38 cycles while
+  RTL takes 37; Hazard3's instruction timing table says `divu`/`remu` = 18 and
+  `div`/`rem` = 18 or 19 depending on sign correction, while the pinned RTL
+  measures 19 for `divu`/`remu` and 19/20 for signed `div`/`rem`. The models
+  keep the documented values as `documented_cycles` (and the lower bound by
+  default) and record the RTL readings separately as `calibrated_cycles`;
+  `calibrate.py` flags the one-cycle difference and never overwrites documented
+  bounds.
 - **Plugin concurrency vs. `rp_proxy`:** plugin counters, branch pairing and
   register buffers use a per-vCPU `qemu_plugin_scoreboard` (hot path caches
   vCPU 0), but the `rp_proxy` timing hook stamps/advances vCPU 0 only; the
@@ -436,7 +453,7 @@ cosim/                     rp_wire.h, standalone rp_peer.c, SystemC TLM-2.0 sc_r
 silkit/                    optional legacy observe-only SIL Kit bridge + node publisher
 models/                    core/, soc/, flat.toml, stable wrappers
 fw/, fw_rp/                RISC-V and Remote-Port/demo bare-metal firmware
-rtl/, ibex_sim/            Verilator harnesses for PicoRV32 and Ibex
+rtl/, ibex_sim/, hazard3_sim/   Verilator harnesses for PicoRV32, Ibex and Hazard3
 datasheets/                local datasheet extraction notes (text not distributed)
 scripts/                   setup/build/check/sweep/bench/ci_fast/calibrate/diff/peer tests
 docs/                      validation.md, engineering_findings.md, rp_proxy.md, timing_spec.md,
@@ -464,7 +481,8 @@ Key scripts: `setup.sh`, `run_checks.sh`, `ci_fast.sh`, `demo_level4.sh`,
 
 Pinned by [`scripts/setup.sh`](scripts/setup.sh): **QEMU 11.1.4**, PicoRV32 at
 `ef203c2b0a3fb793280f5114941416c425c5b461`, Ibex at
-`741f02acd1a9dddf5d4ce04a7274b97a04b60264`, FuseSoC 2.4.3. The validation
+`741f02acd1a9dddf5d4ce04a7274b97a04b60264`, Hazard3 at
+`8af992930f71a69b0e06c38734c1094f41a05ca0`, FuseSoC 2.4.3. The validation
 environment used Verilator 5.032, xPack `riscv-none-elf-gcc` 15.2.0,
 Python 3.14, CMake 4.2.3, SystemC 3.0.3 and SIL Kit 5.0.8 (the latter two
 supplied locally, not distributed).
@@ -479,12 +497,17 @@ Per-file licences are in [`LICENSE.md`](LICENSE.md),
   **GPL-2.0-or-later**;
 - `ibex_sim/ibex_wrap.sv`: **Apache-2.0**, copyright lowRISC contributors
   (adapted from Ibex);
+- `hazard3_sim/` (`hazard3_wrap.v`, `tb_hazard3.cpp`, `build_hazard3.sh`):
+  **Apache-2.0**, thin harness around the fetched Hazard3 RTL;
 - everything else (models, peers, firmware, scripts, docs,
   `docs/demo_level4.gif`, `Containerfile`, CI): **Apache-2.0**;
 - PicoRV32 RTL and its upstream license (ISC, Copyright Claire Xenia Wolf):
   fetched separately, not distributed; the full ISC notice is included in
-  [`LICENSES/ISC.txt`](LICENSES/ISC.txt) and [`NOTICE`](NOTICE).
+  [`LICENSES/ISC.txt`](LICENSES/ISC.txt) and [`NOTICE`](NOTICE);
+- Hazard3 RTL (Apache-2.0, Copyright (C) 2021-2025 Luke Wren): fetched
+  separately, not distributed; attribution and the source of the timing
+  description are in [`NOTICE`](NOTICE).
 
-QEMU, PicoRV32, Ibex, FuseSoC, SIL Kit and SystemC are fetched or installed
-separately, not distributed, and keep their own licenses. Canonical repository:
+QEMU, PicoRV32, Ibex, Hazard3, FuseSoC, SIL Kit and SystemC are fetched or
+installed separately, not distributed, and keep their own licenses. Canonical repository:
 <https://github.com/jrvrc/openvecu>.

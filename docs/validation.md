@@ -1,11 +1,12 @@
 <!-- Copyright (c) 2026 jrvrc -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Validation log of the cycle-cost QEMU plugin (PicoRV32, Ibex, Level 4 Remote-Port)
+# Validation log of the cycle-cost QEMU plugin (PicoRV32, Ibex, Hazard3, Level 4 Remote-Port)
 
 Date: 2026-12-12 (baseline through Level 4); 2027-01-01 (packaging and
-pre-release checks); 2027-01-02 (repository cleanup re-validation). This is
-the detailed log of how the repository's results were obtained; the README has
-the summary and usage instructions. Paths are relative to the repository root.
+pre-release checks); 2027-01-02 (repository cleanup re-validation and Hazard3
+integration). This is the detailed log of how the repository's results were
+obtained; the README has the summary and usage instructions. Paths are relative
+to the repository root.
 
 ## What was built
 
@@ -17,15 +18,18 @@ the summary and usage instructions. Paths are relative to the repository root.
 | Plugin | `plugin/cyclemodel.c` | Generic engine, no core-specific constants: loads a `.tm` file, charges each instruction its cost, adds memory wait states per address range, drives QEMU's virtual clock, optional coverage report (`report=on`) and classification trace (`trace=on`) |
 | Firmware | `fw/` | Bare-metal RV32IM benchmark: 10 workloads, a marker store at `0x800FFFF0` after each one |
 | RTL harness | `rtl/tb.cpp`, `rtl/Makefile` | Verilator model of PicoRV32 (RV32IM, MUL/DIV enabled) with the same memory map, marker and wait-state options |
-| Scripts | `scripts/` | `setup.sh` (fetch and build everything), `run_checks.sh` (all checks), `validate.sh` (`CORE=picorv32|ibex`), `sweep.sh`, `compare.py`, `equiv.sh`, `coverage.sh`, `trace.sh`, `mnemonics.sh`, `smoke.sh` |
+| Scripts | `scripts/` | `setup.sh` (fetch and build everything), `run_checks.sh` (all checks), `validate.sh` (`CORE=picorv32|ibex|hazard3`), `sweep.sh`, `compare.py`, `equiv.sh`, `coverage.sh`, `trace.sh`, `mnemonics.sh`, `smoke.sh` |
 | Ibex timing description | `models/ibex_small.toml` / `models/core/ibex_small.toml` | Ibex 'small' configuration, from the Ibex Reference Guide, "Pipeline Details" |
 | Ibex RTL harness | `ibex_sim/` | `ibex_wrap.sv` (wrapper exposing only the memory interfaces), `tb_ibex.cpp` (memory model, marker, wait states), `build_ibex.sh`; sources resolved with FuseSoC from the Ibex repository (`ibex/`, Verilator build in `ibex_sim/obj_*`) |
+| Hazard3 timing description | `models/hazard3.toml` / `models/core/hazard3.toml` / `models/soc/hazard3.toml` | Hazard3 RV32I+M configuration, from `instruction_timings.adoc` ("Instruction Cycle Counts"), with documented vs. RTL-calibrated divide timing recorded separately |
+| Hazard3 RTL harness | `hazard3_sim/` | `hazard3_wrap.v` (configuration wrapper around the dual-port AHB5 top level), `tb_hazard3.cpp` (1 MiB RAM, marker, per-region fetch/data wait states), `build_hazard3.sh`; sources fetched from the Hazard3 repository (`hazard3/`, Verilator build in `hazard3_sim/obj_hazard3`) |
 | Closed-loop peers | `cosim/`, `fw_rp/`, `patches/qemu-11.1.4/` | SystemC TLM-2.0 / standalone Remote-Port peers, demo firmware and minimal QEMU proxy device |
 
 Versions: QEMU 11.1.4 (`riscv32-softmmu`, `--enable-plugins`), Verilator 5.032,
 PicoRV32 from `YosysHQ/picorv32` (pinned `ef203c2`), Ibex from
-`lowRISC/ibex` (pinned `741f02a`), `riscv64-unknown-elf-gcc` 13.2.0/15.2.0
-with `-march=rv32im -mabi=ilp32`.
+`lowRISC/ibex` (pinned `741f02a`), Hazard3 from `Wren6991/Hazard3` (pinned
+`8af992930f71a69b0e06c38734c1094f41a05ca0`, tag `v1.1.1`),
+`riscv64-unknown-elf-gcc` 13.2.0/15.2.0 with `-march=rv32im -mabi=ilp32`.
 
 ## Method
 
@@ -1258,3 +1262,117 @@ Post-cleanup validation:
 - No tracked file contains the removed vendor manual, its reference files,
   removed firmware paths, removed scripts or removed build dependencies. The
   untracked `docs/level4_vecu_agent.md` remains untouched.
+
+## Hazard3 integration (2027-01-02)
+
+Added Hazard3 as the third reference core. Hazard3 is Apache-2.0 (Copyright
+(C) 2021-2025 Luke Wren), fetched by `scripts/setup.sh` at commit
+`8af992930f71a69b0e06c38734c1094f41a05ca0` (tag `v1.1.1`), and not
+redistributed in this repository; attribution and the source of the timing
+description are in `NOTICE` and `LICENSE.md`.
+
+Configuration used by `hazard3_sim/hazard3_wrap.v`: RV32I+M, no C/A/E or
+bitmanip, no debug/PMP/IRQs, 3-stage pipeline, 32-bit AHB5 instruction and
+load/store ports, reset vector `0x80000000`, `MULDIV_UNROLL=2`, `MUL_FAST=1`,
+`MUL_FASTER=1`, `MULH_FAST=1`, `FAST_BRANCHCMP=1`, branch predictor disabled.
+The harness memory model accepts overlapping AHB5 address/data phases and
+completes a data phase `1 + wait_states` cycles after acceptance; `--wait
+base:size:fetch:data` selects per-region wait states.
+
+### Model, harness and plugin changes
+
+- `models/core/hazard3.toml` follows Hazard3's `instruction_timings.adoc`
+  ("Instruction Cycle Counts"): integer computational/CSR 1 cycle; `jal`/
+  `jalr` 2; branch 1 not taken / 2 taken; load 1 independent / 2 dependent;
+  store 1; `mul`/`mulh*` 1; divide rules parameterized.
+- Hazard3 documents `divu`/`remu` = 18 cycles and `div`/`rem` = 18 or 19
+  depending on sign correction. The pinned RTL measures 19 cycles for
+  `divu`/`remu` and 19 (non-negative dividend) or 20 (negative dividend) for
+  signed `div`/`rem`. The model records both readings as `kind = "conflict"`
+  parameters (`DIV_SIGNED` 18..20, `DIV_UNSIGNED` 18..19) with
+  `documented_cycles` and `calibrated_cycles` preserved separately; the
+  default `bound=min` uses the documented lower bound and `bound=max` selects
+  the calibrated upper bound. `scripts/calibrate.py` on the zero-wait report
+  flags `div_unsigned` 18 -> 19 (alongside equal-hit `jal` and `mulh`, which
+  also execute 39 times in this workload).
+- Pairing schema/plugin extension: `penalty`, `dependent`, wildcard
+  `next = ["*"]`, and `on_prev` (attribute the cost change to the first
+  instruction). RISC-V dependency analysis recognizes branch pseudo-ops,
+  store address vs. store data, implicit `ra` on `ret`, and `jalr` shorthand.
+  Hazard3 uses `load_use` (`prev = ["load"]`, `next = ["*"]`, `penalty = 1`,
+  `dependent = true`, `on_prev = true`) so loads take 1 or 2 cycles as
+  documented and the bubble is scheduled with the load.
+- Fetch model: Hazard3's frontend prefetch FIFO is 2 x 32-bit entries =
+  8 bytes (`FIFO_DEPTH = 2`; the extra 16-bit buffer slot is folded away
+  without C). Unconditional `jal`/`jalr` rules now mark a redirect for the
+  buffered fetch model even when the target is the sequential next
+  instruction. A new `[fetch] branch_overlaps_data` option models the first
+  data wait state of a memory instruction immediately before an independent
+  redirect occupying the redirect bubble (for a conditional branch the credit
+  is consumed only when taken).
+- `scripts/setup.sh` fetches Hazard3 in `rtl-sources` and builds
+  `hazard3_sim/tb_hazard3` in `harnesses`; `scripts/validate.sh` and
+  `scripts/run_checks.sh` include `CORE=hazard3`; `.gitignore`/`.dockerignore`
+  exclude the fetched RTL and build artifacts.
+
+### Hazard3 wait-state sweep
+
+Same `fw/bench.bin`, markers and `wait=0x80000000:0x100000:F:D` on both sides
+(Verilator `hazard3_sim/tb_hazard3`, QEMU with `models/hazard3.toml`). The
+"baseline" column is the same model with the `[fetch]`/`[bus]` tables removed
+(legacy flat fetch wait states); current uses the two-cursor model.
+
+| fetch/data | RTL total | baseline total / worst | current total / worst |
+|---|---:|---:|---:|
+| 0 / 0 | 34408 | −0.113 % / 2.669 % | −0.113 % / 2.669 % |
+| 1 / 0 | 66974 | −5.078 % / 12.316 % | −0.116 % / 3.641 % |
+| 0 / 1 | 37881 | +0.739 % / 7.129 % | −0.103 % / 2.668 % |
+| 2 / 3 | 100338 | +3.802 % / 19.968 % | −0.005 % / 2.763 % |
+| 4 / 4 | 166485 | −0.079 % / 12.463 % | −0.047 % / 1.864 % |
+
+The only nonzero non-divide workload residuals in the current model are at
+2/3: call +3 cycles (+0.082 %) and fib +70 cycles (+0.674 %); all other
+non-divide workloads match the RTL exactly at all five points. The muldiv
+residual is the documented 18-vs-19 divide mismatch: the 39 `divu`
+instructions in `t_muldiv` account for −39 cycles at 0/0 and 0/1, and −78 at
+1/0, 2/3 and 4/4 where fetch wait interactions double the per-divide effect.
+With the calibrated `bound=max` divide cost (19 cycles for `divu`),
+zero-wait and 0/1 become exact and the fetch-wait residual is −39 cycles
+(about −1 per `divu`); the model keeps the documented bound by default.
+
+### Microbenchmark findings used for the model (Verilator RTL)
+
+- **Load-use attribution matters under fetch wait states.** A loop with a
+  dependent `lw t4, 0(t0); bnez t4, loop` matched exactly at fetch wait
+  0/1/2 once the one-cycle bubble was charged to the load (`on_prev`) rather
+  than the following branch; independent load+branch loops were exact either
+  way.
+- **Data wait vs. redirect overlap.** For a memory instruction immediately
+  followed by an independent taken branch, the first data wait state is
+  hidden (e.g. `addi; sw; bnez` loop: +2 cycles total at data wait 1 instead
+  of +64, then +64 per additional wait state). A dependent load followed by
+  a taken branch (`lw t4; bnez t4`) does not hide it. The
+  `branch_overlaps_data` option reproduces the benchmark sweep exactly.
+- **Sequential unconditional jumps still flush.** A loop containing
+  `j next` (target = fall-through) exposed missing redirect flushes in the
+  buffered fetch model; marking unconditional redirect rules as pending
+  redirects made fetch wait states 0/1/2/3/4 exact.
+- **Divide latency.** Direct measurement of 64 unrolled `divu`+`addi` pairs
+  gave 1282 cycles at zero wait (19 cycles per divide: 1282 vs. 1218 with the
+  documented 18-cycle model). Signed `div`/`rem` with a negative dividend
+  measured 20 cycles. The conflict parameters keep both the documented and
+  measured values auditable.
+
+### Regression checks
+
+`bash scripts/ci_fast.sh`: exit 0 (14 Python files, 13 shipped models,
+standalone peer smoke, patch series 2 patches/7 files/+935/-0 with no
+forbidden paths, disassembly snapshot 21 instructions).
+
+`bash scripts/run_checks.sh`: exit 0. PicoRV32 sweep remains 0.000 % at all
+five points; Ibex sweep remains 0/0 +0.089 %, 1/0 0.000 %, 0/1 +0.082 %,
+2/3 −0.015 %, 4/4 −0.001 %; Hazard3 sweep matches the table above; encoding
+vs. mnemonic PicoRV32 marker counts remain IDENTICAL; disassembly snapshot,
+Phase 1 and Phase 2 checks pass (Phase 2 now also checks the wildcard/
+penalty/dependent/on_prev pair directives and `branch_overlaps_data` JSON
+metadata). The untracked `docs/level4_vecu_agent.md` remains untouched.

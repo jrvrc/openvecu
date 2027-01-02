@@ -2,13 +2,14 @@
 # Copyright (c) 2026 jrvrc
 # SPDX-License-Identifier: Apache-2.0
 # Run QEMU+plugin and an RTL core with the same wait-state configuration and compare.
-# usage: [CORE=picorv32|ibex] validate.sh [fetch_ws data_ws]
+# usage: [CORE=picorv32|ibex|hazard3] validate.sh [fetch_ws data_ws]
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE=${CORE:-picorv32}
 case "$CORE" in
     picorv32) export MODEL="$ROOT/models/picorv32.toml"; RTL="$ROOT/rtl/tb_picorv32" ;;
     ibex)     export MODEL="$ROOT/models/ibex_small.toml"; RTL="$ROOT/ibex_sim/tb_ibex_m2_b0_w0" ;;
+    hazard3)  export MODEL="$ROOT/models/hazard3.toml"; RTL="$ROOT/hazard3_sim/tb_hazard3" ;;
     *) echo "unknown CORE $CORE"; exit 2 ;;
 esac
 F=${1:-0}

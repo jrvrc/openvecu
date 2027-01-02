@@ -4,7 +4,7 @@
 # Run every check of this repository (needs scripts/setup.sh to have run).
 #   1. firmware and plugin are rebuilt
 #   2. QEMU time control behaves at several simulated clock rates (exit check)
-#   3. PicoRV32 and Ibex: plugin versus Verilator RTL over wait-state configurations
+#   3. PicoRV32, Ibex and Hazard3: plugin versus Verilator RTL over wait-state configurations
 #   4. encoding-based and mnemonic-based PicoRV32 descriptions agree
 #   5. plugin feature checks: disassembly snapshot, Phase 1 and Phase 2
 set -e
@@ -22,6 +22,8 @@ echo; echo "################ PicoRV32 versus RTL"
 CORE=picorv32 bash scripts/sweep.sh
 echo; echo "################ Ibex versus RTL"
 CORE=ibex bash scripts/sweep.sh
+echo; echo "################ Hazard3 versus RTL"
+CORE=hazard3 bash scripts/sweep.sh
 echo; echo "################ encoding versus mnemonic description"
 bash scripts/equiv.sh
 echo; echo "################ QEMU disassembly snapshot"

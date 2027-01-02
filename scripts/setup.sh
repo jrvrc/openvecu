@@ -8,14 +8,14 @@
 #   stages: tools        check that the required programs are installed
 #           qemu         download QEMU 11.1.4, apply patches/qemu-11.1.4/ via git am,
 #                        configure (riscv32 + plugins) and build it
-#           rtl-sources  clone PicoRV32 and Ibex at pinned commits
+#           rtl-sources  clone PicoRV32, Ibex and Hazard3 at pinned commits
 #           ibex-sources create the Python venv (FuseSoC) and generate Ibex's Verilator file list
 #           plugin       build plugin/libcyclemodel.so
-#           harnesses    build the Verilator harnesses (PicoRV32, Ibex)
+#           harnesses    build the Verilator harnesses (PicoRV32, Ibex, Hazard3)
 #           firmware     build the test firmware for RISC-V and the rp_proxy demo
 #           cosim        build the standalone Remote-Port peer (SystemC/SIL Kit peers optional)
 #
-# Everything is fetched into this directory (qemu-*, build-qemu, picorv32, ibex, venv);
+# Everything is fetched into this directory (qemu-*, build-qemu, picorv32, ibex, hazard3, venv);
 # nothing needs root. Missing system packages are reported by the 'tools' stage
 # together with the apt command that installs them.
 set -e
@@ -25,6 +25,7 @@ cd "$ROOT"
 QEMU_VERSION=${QEMU_VERSION:-11.1.4}
 PICORV32_COMMIT=ef203c2b0a3fb793280f5114941416c425c5b461
 IBEX_COMMIT=741f02acd1a9dddf5d4ce04a7274b97a04b60264
+HAZARD3_COMMIT=8af992930f71a69b0e06c38734c1094f41a05ca0
 LOCAL="$HOME/local"
 JOBS=${JOBS:-$(nproc)}
 export PKG_CONFIG_PATH="$LOCAL/lib/pkgconfig:$PKG_CONFIG_PATH"
@@ -97,9 +98,10 @@ stage_qemu() {
 }
 
 stage_rtl_sources() {
-    say "picorv32 and ibex"
+    say "picorv32, ibex and hazard3"
     fetch_commit picorv32 https://github.com/YosysHQ/picorv32.git "$PICORV32_COMMIT"
     fetch_commit ibex https://github.com/lowRISC/ibex.git "$IBEX_COMMIT"
+    fetch_commit hazard3 https://github.com/Wren6991/Hazard3.git "$HAZARD3_COMMIT"
 }
 
 stage_ibex_sources() {
@@ -117,6 +119,7 @@ stage_harnesses() {
     say "verilator harnesses"
     make -C rtl 2>&1 | tail -2
     bash ibex_sim/build_ibex.sh 2>&1 | tail -2
+    bash hazard3_sim/build_hazard3.sh 2>&1 | tail -2
 }
 
 stage_firmware() {

@@ -59,6 +59,7 @@ buffer_bytes = 8
 overlap_exec = true
 branch_flushes = true
 base_latency = 1
+branch_overlaps_data = true
 assumed = true
 source = "test fetch model"
 [bus]
@@ -68,6 +69,14 @@ name = "alu"
 match = [[0x7f, 0x13]]
 cycles = 3
 source = "test rule"
+[[pair]]
+name = "alu_use"
+prev = ["alu"]
+next = ["*"]
+penalty = 1
+dependent = true
+on_prev = true
+source = "test pair"
 ''')
         soc = os.path.join(tmp, "soc.toml")
         open(soc, "w").write('''extends = "core.toml"
@@ -84,10 +93,13 @@ source = "test memory"
         p = run([sys.executable, TMC, soc, "-o", tm])
         check(p.returncode == 0, f"tmc split/extends failed: {p.stderr}")
         text = open(tm).read()
-        check("fetch 32 8 1 1 1 32" in text, "fetch directive missing")
+        check("fetch 32 8 1 1 1 32 1" in text, "fetch directive missing")
         check(re.search(r"wait 2147483648 1048576 0 0 32 1", text),
               "extended wait/memory directive missing")
         check("rule alu" in text, "extends did not inherit rules")
+        check("pair alu_use" in text and "next *" in text and
+              "penalty 1" in text and "dependent" in text and
+              "on_prev" in text, "pair extension directives missing")
 
         # Legacy model without [fetch]/[bus] keeps compiling flat.
         flat_tm = os.path.join(tmp, "flat.tm")
@@ -167,6 +179,7 @@ buffer_bytes = 4
 overlap_exec = true
 branch_flushes = true
 base_latency = 3
+branch_overlaps_data = true
 assumed = true
 source = "test"
 [[param]]
@@ -208,7 +221,9 @@ source = "test"
         fetch = rep["model"].get("fetch", {})
         check(fetch.get("enabled") is True and fetch.get("width_bits") == 32 and
               fetch.get("buffer_bytes") == 4 and fetch.get("overlap_exec") is True and
-              fetch.get("branch_flushes") is True, "fetch metadata missing in JSON")
+              fetch.get("branch_flushes") is True and
+              fetch.get("branch_overlaps_data") is True,
+              "fetch metadata missing in JSON")
         par = rep["model"]["params"][0]
         check(par.get("kind") == "conflict" and
               par.get("documented_cycles") == {"min": 3, "max": 3} and
@@ -221,10 +236,11 @@ source = "test"
 
         # 4. Split models exist and stable paths still validate/compile.
         for rel in ("models/core/picorv32.toml", "models/soc/picorv32.toml",
-                    "models/core/ibex_small.toml", "models/soc/ibex_small.toml"):
+                    "models/core/ibex_small.toml", "models/soc/ibex_small.toml",
+                    "models/core/hazard3.toml", "models/soc/hazard3.toml"):
             check(os.path.exists(os.path.join(ROOT, rel)), f"missing {rel}")
         for rel in ("models/picorv32.toml", "models/ibex_small.toml",
-                    "models/picorv32_mn.toml"):
+                    "models/picorv32_mn.toml", "models/hazard3.toml"):
             p = run([sys.executable, TMC, os.path.join(ROOT, rel),
                      "-o", os.path.join(tmp, os.path.basename(rel) + ".tm")])
             check(p.returncode == 0, f"{rel} failed to compile: {p.stderr}")

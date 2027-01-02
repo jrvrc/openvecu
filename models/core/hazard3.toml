@@ -1,0 +1,146 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+# Hazard3 timing description for the configuration used by the Verilator
+# harness (hazard3_sim/hazard3_wrap.v): RV32I + M, no C/A/E/bitmanip, no
+# debug/PMP/IRQs, 3-stage pipeline, 32-bit AHB5 instruction and load/store
+# ports, reset vector 0x80000000, MULDIV_UNROLL = 2, MUL_FAST = 1,
+# MUL_FASTER = 1, MULH_FAST = 1, FAST_BRANCHCMP = 1, branch predictor
+# disabled.
+#
+# Source: Hazard3 documentation, "Instruction Cycle Counts"
+# (doc/sections/instruction_timings.adoc at the pinned commit).  All timings
+# assume a bus that responds in the minimum time (one cycle); wait states are
+# added by the plugin from [[memory]] / wait= and the [fetch] model.
+
+core = "hazard3"
+hz = "100m"
+
+# Integer computational and CSR access instructions take one cycle.
+default = 1
+default_source = "Hazard3 instruction timings, Instruction Cycle Counts: RV32I integer computational and CSR instructions = 1 cycle (perfect bus)"
+
+
+# Instruction-fetch / bus properties for the two-cursor model.
+# Hazard3's frontend has a 2-entry x 32-bit prefetch FIFO (FIFO_DEPTH = 2;
+# the third 16-bit instruction-buffer slot is constant-folded away without
+# the C extension), so 2 x 4 = 8 bytes of prefetched words can wait behind
+# the decode window.  Sequential prefetches run on the 32-bit AHB5 fetch port
+# and a transfer completes in 1 + wait-states cycles.  Jumps and taken
+# branches flush the frontend.  A memory operation in stage M and an
+# independent redirect in stage X overlap: the first data wait state of that
+# memory operation occupies the redirect bubble instead of extending the
+# total by one more cycle.
+[fetch]
+width_bits = 32
+buffer_bytes = 8
+overlap_exec = true
+branch_flushes = true
+base_latency = 1
+branch_overlaps_data = true
+assumed = true
+source = "assumed: Hazard3 frontend FIFO_DEPTH=2 32-bit entries (8 bytes), 3-stage pipeline, AHB5 bus response 1+wait cycles, redirect flushes prefetch, independent memory data wait overlaps the redirect bubble"
+
+[bus]
+width_bits = 32
+assumed = true
+source = "assumed: Hazard3 dual-port AHB5 top level has 32-bit instruction and load/store ports; wait states come from [[memory]] / wait="
+
+# Hazard3 documents div/rem as 18 or 19 cycles depending on sign correction,
+# and divu/remu as 18 cycles.  The pinned RTL (v1.1.1, MULDIV_UNROLL=2,
+# MUL_FAST/MULH_FAST) is one cycle slower in measurements: 19 cycles for
+# divu/remu and 19 or 20 for signed div/rem.  The documented readings are
+# kept as documented_cycles; the RTL measurements are recorded separately as
+# calibrated_cycles.  The conflict bounds cover both readings so bound=min
+# gives the documented lower bound and bound=max the RTL-calibrated upper.
+[[param]]
+name = "DIV_SIGNED"
+kind = "conflict"
+min = 18
+max = 20
+documented_cycles = { min = 18, max = 19 }
+calibrated_cycles = { min = 19, max = 20 }
+sources = [
+  "Hazard3 instruction timings, Divide and Remainder: 'div rd, rs1, rs2 | 18 or 19 | Depending on sign correction' (rem has the same row)",
+  "RTL measurement (Hazard3 v1.1.1, MULDIV_UNROLL=2, MUL_FAST/MULH_FAST): signed div/rem take 19 cycles with a non-negative dividend and 20 with a negative dividend",
+]
+
+[[param]]
+name = "DIV_UNSIGNED"
+kind = "conflict"
+min = 18
+max = 19
+documented_cycles = 18
+calibrated_cycles = 19
+sources = [
+  "Hazard3 instruction timings, Divide and Remainder: 'divu rd, rs1, rs2 | 18' and 'remu rd, rs1, rs2 | 18'",
+  "RTL measurement (Hazard3 v1.1.1, MULDIV_UNROLL=2, MUL_FAST/MULH_FAST): divu/remu take 19 cycles (39/39 divu in fw/bench.elf)",
+]
+
+[[rule]]
+name = "jal"
+redirect = true
+match = [[0x0000007f, 0x0000006f]]
+cycles = 2
+source = "Hazard3 instruction timings: jal = 2 cycles"
+
+[[rule]]
+name = "jalr"
+redirect = true
+match = [[0x0000707f, 0x00000067]]
+cycles = 2
+source = "Hazard3 instruction timings: jalr = 2 cycles"
+
+[[rule]]
+name = "branch"
+redirect = true
+match = [[0x0000007f, 0x00000063]]
+cycles = 1
+branch_taken_extra = 1
+source = "Hazard3 instruction timings: branch = 1 if correctly predicted, 2 if mispredicted (branch predictor disabled)"
+
+[[rule]]
+name = "load"
+match = [[0x0000007f, 0x00000003]]
+cycles = 1
+mem = true
+source = "Hazard3 instruction timings: load = 1 if the next instruction is independent, 2 if dependent (pipeline bubble modeled by the load_use pair)"
+
+[[rule]]
+name = "store"
+match = [[0x0000007f, 0x00000023]]
+cycles = 1
+mem = true
+source = "Hazard3 instruction timings: store = 1 cycle"
+
+[[rule]]
+name = "mul"
+match = [[0xfe00707f, 0x02000033]]
+cycles = 1
+source = "Hazard3 instruction timings: mul = 1 cycle (MUL_FAST = 1)"
+
+[[rule]]
+name = "mulh"
+match = [[0xfe00707f, 0x02001033], [0xfe00707f, 0x02002033], [0xfe00707f, 0x02003033]]
+cycles = 1
+source = "Hazard3 instruction timings: mulh/mulhsu/mulhu = 1 cycle (MULH_FAST = 1)"
+
+[[rule]]
+name = "div_signed"
+match = [[0xfe00707f, 0x02004033], [0xfe00707f, 0x02006033]]
+cycles = "DIV_SIGNED"
+source = "Hazard3 instruction timings: div/rem = 18 or 19 cycles depending on sign correction (documented), RTL 19/20 (calibrated)"
+
+[[rule]]
+name = "div_unsigned"
+match = [[0xfe00707f, 0x02005033], [0xfe00707f, 0x02007033]]
+cycles = "DIV_UNSIGNED"
+source = "Hazard3 instruction timings: divu/remu = 18 cycles (documented), RTL 19 (calibrated)"
+
+[[pair]]
+name = "load_use"
+prev = ["load"]
+next = ["*"]
+penalty = 1
+dependent = true
+on_prev = true
+source = "Hazard3 instruction timings: load = 1 if the next instruction is independent, 2 if dependent; a load data -> store data dependency is not a stall but load data -> load/store address, branch and ALU use are"

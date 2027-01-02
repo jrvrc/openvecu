@@ -10,6 +10,7 @@ This repository combines files under different licenses. Source, script, model a
 | `plugin/cyclemodel.c`, `plugin/rp_proxy_hooks.h`, `plugin/silkit_bridge.{h,cpp}` | **GPL-2.0-or-later** ([`LICENSES/GPL-2.0-or-later.txt`](LICENSES/GPL-2.0-or-later.txt)) | The plugin is compiled against QEMU's plugin API (`qemu-plugin.h`, GPL-2.0-or-later) and loaded into the QEMU process; its option parsing and time-control pattern follow QEMU's `contrib/plugins/ips.c` (Linaro, GPL-2.0-or-later). The SIL Kit bridge is part of the same shared object. |
 | `patches/qemu-11.1.4/*` (including `hw/misc/rp_proxy.c`) | **GPL-2.0-or-later** | Self-contained `git format-patch` series adding the optional `hw/misc/rp_proxy.c` device and its opt-in virt-machine attachment; applied to QEMU 11.1.4, which is itself GPL-2.0-or-later. |
 | `ibex_sim/ibex_wrap.sv` | **Apache-2.0**, copyright lowRISC contributors | Adapted from `examples/simple_system/rtl/ibex_simple_system.sv` of the Ibex project; see [`NOTICE`](NOTICE). |
+| `hazard3_sim/` (`hazard3_wrap.v`, `tb_hazard3.cpp`, `build_hazard3.sh`) | **Apache-2.0**, copyright jrvrc | Thin Verilator harness around the fetched Hazard3 dual-port top level; upstream Hazard3 RTL is not distributed. See [`NOTICE`](NOTICE). |
 | all other source files, scripts, firmware, timing descriptions, harnesses, containers and CI (`fw/`, `fw_rp/`, `rtl/`, `ibex_sim/`, `models/`, `scripts/`, `silkit/`, `cosim/`, `Containerfile`, `.dockerignore`, `.github/`) | **Apache-2.0** ([`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt)) | Own work; copyright jrvrc. The `cosim/` peers implement a clean-room minimal Remote-Port wire format documented in `docs/rp_proxy.md`; no SystemC Remote-Port or `libsystemctlm-soc` code is copied. The `Containerfile` builds third-party QEMU/toolchains for local use; those components keep their own licenses and are not redistributed inside this repository. |
 | documentation (`README.md`, `agents.md`, `docs/` including `docs/demo_level4.gif`, `datasheets/README.md`) | **Apache-2.0** | Same as the code they document. |
 | PicoRV32 upstream RTL (not distributed; fetched by `scripts/setup.sh`) | **ISC** ([`LICENSES/ISC.txt`](LICENSES/ISC.txt)) | Upstream license notice of PicoRV32, Copyright (C) 2015 - 2021 Claire Xenia Wolf; reproduced in [`NOTICE`](NOTICE) and [`LICENSES/ISC.txt`](LICENSES/ISC.txt) to document the license of the fetched RTL and the source of the timing descriptions. |
@@ -25,6 +26,7 @@ Third-party material is **fetched by `scripts/setup.sh` or installed by the user
 | QEMU 11.1.4 | GPL-2.0 (with parts under other licenses, see QEMU's `COPYING`) | emulator |
 | PicoRV32 | ISC (see [`LICENSES/ISC.txt`](LICENSES/ISC.txt)) | RTL for validation |
 | Ibex | Apache-2.0 | RTL for validation |
+| Hazard3 | Apache-2.0 (Copyright (C) 2021-2025 Luke Wren, see [`NOTICE`](NOTICE)) | RTL for validation |
 | FuseSoC | BSD-2-Clause | resolving Ibex's file list |
 | SIL Kit | MIT | optional transport/node-boundary publisher between QEMU/SystemC peers |
 | SystemC | Apache-2.0 | SystemC kernel for the TLM models and closed-loop peer |

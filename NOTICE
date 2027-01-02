@@ -16,6 +16,18 @@ Ibex (https://github.com/lowRISC/ibex), Apache License 2.0
     ibex_configs.yaml.
   Ibex itself is fetched at build time and is not part of this distribution.
 
+Hazard3 (https://github.com/Wren6991/Hazard3), Apache License 2.0
+  Copyright (C) 2021-2025 Luke Wren.
+  - models/core/hazard3.toml, models/soc/hazard3.toml and models/hazard3.toml were written from
+    Hazard3's instruction_timings.adoc ("Instruction Cycle Counts") for the documented configuration
+    (RV32I+M, MULDIV_UNROLL=2, MUL_FAST/MUL_FASTER/MULH_FAST, branch predictor disabled), with the
+    divide timing discrepancy between the document and the pinned RTL recorded separately.
+  - hazard3_sim/hazard3_wrap.v, hazard3_sim/tb_hazard3.cpp and hazard3_sim/build_hazard3.sh are
+    our thin Verilator harness and build script around the unmodified upstream dual-port top level.
+  No upstream Hazard3 RTL file is copied or distributed in this repository; hazard3/ is fetched at
+  build time by scripts/setup.sh at the pinned commit and retains upstream copyright headers and
+  the Apache-2.0 license.
+
 PicoRV32 (https://github.com/YosysHQ/picorv32), ISC License
   Copyright (C) 2015 - 2021  Claire Xenia Wolf <claire@yosyshq.com>
 

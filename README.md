@@ -168,7 +168,7 @@ and timestamp contract.
 
 ## Supported chips — and adding any other core or MCU
 
-`openvecu` is not limited to the two reference examples. Support falls into
+`openvecu` is not limited to the three reference examples. Support falls into
 three tiers, depending on what QEMU and the timing description already cover.
 
 ### Tier 1: Core and machine already exist in QEMU

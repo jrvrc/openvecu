@@ -10,6 +10,10 @@ Agents used in this repository. Each agent has a role, the information it may us
 
 The agent only extracts and structures what the document says. It does not tune numbers, does not use knowledge from outside the supplied pages, and reports what it could not determine.
 
+### Eligibility
+
+Only hardware released under an open-source license may be used as a target. Before starting the agent, the coordinator must confirm that the target core or device is open-source-licensed; do not create timing descriptions for proprietary or closed-source hardware.
+
 ### Task parameters
 
 | Parameter | Example |

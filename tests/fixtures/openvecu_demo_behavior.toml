@@ -1,0 +1,74 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+#
+# Synthetic, self-authored peripheral behavior for tests/fixtures/openvecu_demo.svd.
+# It is not derived from any vendor manual or vendor SVD.
+
+version = 1
+license = "Apache-2.0"
+source = "synthetic openvecu demo behavior fixture; self-authored for SYSCTRL in openvecu_demo.svd"
+assumed = true
+
+[peripheral.SYSCTRL]
+
+# Delayed write handshake: COMMAND.TRIGGER sets STATUS.LOCKED after 4..6 cycles.
+[[peripheral.SYSCTRL.on_write]]
+name = "command_trigger_delayed_lock"
+reg = "COMMAND"
+when = "(val & 1) != 0"
+delay_cycles = { min = 4, max = 6 }
+source = "synthetic demo handshake: TRIGGER schedules LOCKED to set after a 4..6 cycle latency"
+assumed = true
+
+[[peripheral.SYSCTRL.on_write.actions]]
+op = "set"
+target = "STATUS.LOCKED"
+
+# Delayed write handshake: COMMAND.RESET clears STATUS.LOCKED after 4..6 cycles.
+[[peripheral.SYSCTRL.on_write]]
+name = "command_reset_delayed_unlock"
+reg = "COMMAND"
+when = "(val & 2) != 0"
+delay_cycles = { min = 4, max = 6 }
+source = "synthetic demo handshake: RESET schedules LOCKED to clear after a 4..6 cycle latency"
+assumed = true
+
+[[peripheral.SYSCTRL.on_write.actions]]
+op = "clear"
+target = "STATUS.LOCKED"
+
+# Read-to-clear status latch: reading TIMER_STATUS returns PENDING then clears it.
+[[peripheral.SYSCTRL.on_read]]
+name = "timer_status_read_to_clear"
+reg = "TIMER_STATUS"
+clear_bits = ["PENDING"]
+source = "synthetic demo timer: reading TIMER_STATUS returns the old PENDING bit and clears it"
+assumed = true
+
+# Periodic timer: TIMER_COUNT increments up to TIMER_PERIOD.PERIOD and latches PENDING.
+[[peripheral.SYSCTRL.timer]]
+name = "TIMER"
+enable = "TIMER_CTRL.ENABLE != 0"
+mode = "periodic"
+counter_reg = "TIMER_COUNT.COUNT"
+period_reg = "TIMER_PERIOD.PERIOD"
+on_expire = { event = "timer_expire", actions = [{ op = "set", target = "TIMER_STATUS.PENDING" }] }
+source = "synthetic demo periodic timer: count increments to the 16-bit period and sets PENDING on expiry"
+assumed = true
+
+# Interrupt line: PLIC source 12 asserts while the global mask and pending bit are set.
+[[peripheral.SYSCTRL.irq]]
+line = 12
+when = "CTRL.IRQ_EN != 0 and TIMER_STATUS.PENDING != 0"
+source = "synthetic demo interrupt: IRQ line 12 is the OR of (CTRL.IRQ_EN and TIMER_STATUS.PENDING)"
+assumed = true
+
+# Watchdog: kick writes reload the countdown; expiry emits watchdog_reset.
+[[peripheral.SYSCTRL.watchdog]]
+name = "WDOG"
+enable = "WDOG_CTRL.ENABLE != 0"
+timeout_reg = "WDOG_TIMEOUT.TIMEOUT"
+kick_write = "reg == WDOG_KICK and (val & 1) != 0"
+on_expire = { event = "watchdog_reset", actions = [{ op = "set", target = "WDOG_STATUS.EXPIRED" }] }
+source = "synthetic demo watchdog: KICK with bit 0 reloads the timeout; timeout expiry fires watchdog_reset"
+assumed = true

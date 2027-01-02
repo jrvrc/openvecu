@@ -14,6 +14,16 @@ Ibex (https://github.com/lowRISC/ibex), Apache License 2.0
     and carries the lowRISC copyright and the Apache-2.0 notice.
   - models/core/ibex_small.toml was written from the Ibex Reference Guide ("Pipeline Details") and
     ibex_configs.yaml.
+  - models/peripherals/ibex_timer_behavior.toml and ibex_timer_regs.json are original openvecu
+    descriptions of the Ibex simple-system example timer, written from Ibex's
+    examples/simple_system/README.md memory map and the standard RISC-V machine-timer semantics
+    (RISC-V Privileged Specification 1.11 section 3.1.10); no upstream RTL or prose is copied.
+  - periph_sim/ibex_timer_wrap.sv, periph_sim/tb_ibex_timer.cpp and
+    periph_sim/build_periph.sh are our thin Verilator harness around the unmodified upstream
+    ibex/shared/rtl/timer.sv (Copyright lowRISC contributors, Apache-2.0). The pinned RTL is
+    fetched at build time by scripts/setup.sh and keeps its original header and license.
+    docs/validation.md records the documented-level-vs-RTL interrupt latch discrepancy observed
+    by scripts/verify_behavior_rtl.py.
   Ibex itself is fetched at build time and is not part of this distribution.
 
 Hazard3 (https://github.com/Wren6991/Hazard3), Apache License 2.0
@@ -60,11 +70,19 @@ QEMU (https://www.qemu.org), GPL-2.0-or-later
     hw/riscv/virt.c, Copyright (c) 2017 SiFive, Inc., and preserves that copyright notice and
     the GPL-2.0-or-later header.
 
-Synthetic SVD fixture
-  tests/fixtures/openvecu_demo.svd and tests/fixtures/openvecu_demo_board.toml are original
-  work by jrvrc for openvecu, licensed Apache-2.0. No vendor SVD, CMSIS-SVD schema file or
-  vendor description prose is copied or distributed; scripts/svd2vecu.py strips all SVD
+Synthetic SVD and behavior fixtures
+  tests/fixtures/openvecu_demo.svd, tests/fixtures/openvecu_demo_board.toml and
+  tests/fixtures/openvecu_demo_behavior.toml are original work by jrvrc for openvecu,
+  licensed Apache-2.0. No vendor SVD, CMSIS-SVD schema file, vendor description prose or
+  vendor manual text is copied or distributed; scripts/svd2vecu.py strips all SVD
   <description> text by default.
+
+Behavior DSL and verification tooling
+  scripts/behavior_engine.py, scripts/check_behavior.py, scripts/test_behavior_demo.sh,
+  scripts/verify_behavior_rtl.py, scripts/validate_behavior_rtl.sh, fw_rp/behavior_probe.c
+  and docs/behavior_spec.md are original Apache-2.0 work by jrvrc. The behavior engine uses
+  only the Python standard library, an allowlisted AST evaluator (no eval/exec) and no QEMU
+  code. Third-party licenses and notices for fetched RTL remain with their upstream projects.
 
 SIL Kit (https://github.com/vectorgrp/sil-kit), MIT License
   Copyright Vector Informatik GmbH and contributors.

@@ -6,7 +6,8 @@
 usage: check_sources.py model.toml datasheet.txt
 
 Two forms of evidence in a `source` / `sources` string (of a rule, [[param]],
-[[pair]], [[memory]] or fetch/bus table, and `default_source`) are checked:
+[[pair]], [[memory]], fetch/bus table, `default_source`, or a
+`[peripheral.<NAME>]` behavior.toml rule/action/on_expire entry) are checked:
 
 1. Verbatim quotations in single or double quotes: every piece must occur in the
    datasheet text (case-insensitive, whitespace collapsed; "..." splits a quotation
@@ -90,6 +91,36 @@ def collect_entries(model):
         e = model.get(section)
         if isinstance(e, dict):
             entries.extend(entries_of(section, e))
+    # Behavior descriptions (docs/behavior_spec.md): check every rule's
+    # source/sources in nested [peripheral.<NAME>] sections too.
+    periphs = model.get("peripheral")
+    if isinstance(periphs, dict):
+        for pname, p in periphs.items():
+            if not isinstance(p, dict):
+                continue
+            entries.extend(entries_of(f"peripheral {pname}", p))
+            for hook in ("on_write", "on_read", "timer", "watchdog", "irq"):
+                rules = p.get(hook)
+                if not isinstance(rules, list):
+                    continue
+                for idx, e in enumerate(rules):
+                    if not isinstance(e, dict):
+                        continue
+                    name = e.get("name", f"#{idx}")
+                    label = f"{hook} {pname}.{name}"
+                    entries.extend(entries_of(label, e))
+                    actions = e.get("actions")
+                    if isinstance(actions, list):
+                        for ai, a in enumerate(actions):
+                            entries.extend(entries_of(
+                                f"{label}.actions[{ai}]", a))
+                    expire = e.get("on_expire")
+                    if isinstance(expire, dict):
+                        entries.extend(entries_of(
+                            f"{label}.on_expire", expire))
+                        for ai, a in enumerate(expire.get("actions", [])):
+                            entries.extend(entries_of(
+                                f"{label}.on_expire.actions[{ai}]", a))
     return entries
 
 

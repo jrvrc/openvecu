@@ -19,6 +19,8 @@ ibex_sim/tb_ibex_*
 hazard3_sim/obj_*/
 hazard3_sim/tb_hazard3
 hazard3_sim/filtered.f
+periph_sim/obj_*/
+periph_sim/tb_ibex_timer
 rtl/obj_dir/
 rtl/tb_picorv32
 plugin/*.so

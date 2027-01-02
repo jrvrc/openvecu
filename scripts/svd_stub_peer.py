@@ -7,7 +7,10 @@ Implements the minimal openvecu Remote-Port subset (HELLO, READ, WRITE,
 SYNC) over a Unix stream socket and models register semantics from the SVD
 metadata: reset values, read-only (writes ignored), write-only (reads return
 zero or error, selectable), read-write, write-once and oneToClear (W1C)
-fields. Every access is logged as JSONL with symbolic peripheral/register
+fields. With --behavior it also executes declarative peripheral behavior
+(delayed actions, read side effects, timers, watchdogs, IRQ lines) from a
+behavior TOML using virtual QEMU cycle timestamps and emits async INTERRUPT
+frames. Every access is logged as JSONL with symbolic peripheral/register
 names and the bitfield names that changed.
 """
 import argparse
@@ -18,6 +21,8 @@ import socket
 import struct
 import sys
 import time
+
+from behavior_engine import BehaviorEngine, BehaviorError
 
 RP_WIRE_MAGIC = 0x31585052
 RP_WIRE_VERSION = 1
@@ -30,6 +35,7 @@ RP_MSG_READ = 3
 RP_MSG_READ_RESP = 4
 RP_MSG_WRITE = 5
 RP_MSG_WRITE_RESP = 6
+RP_MSG_INTERRUPT = 7
 RP_MSG_SYNC = 8
 RP_MSG_SYNC_RESP = 9
 
@@ -90,15 +96,27 @@ class RegisterModel:
         self.window_size = int(window["size"])
         self.registers = []
         self.by_window_offset = {}
+        self.all_registers = []
+        self.all_by_periph = {}
+        self.peripheral_defs = {}
+        self.irq_values = sorted({
+            int(p.get("irq", 0)) for p in regs.get("peripherals", [])
+            if int(p.get("irq", 0)) > 0
+        })
         self._seen_names = set()
         for periph in regs.get("peripherals", []):
             pname = periph["name"]
+            self.peripheral_defs[pname] = periph
+            self.all_by_periph.setdefault(pname, {})
             for r in periph.get("registers", []):
                 reg = Register(pname, r)
                 key = (pname, reg.name)
                 if key in self._seen_names:
                     raise ValueError(f"duplicate register {pname}.{reg.name}")
                 self._seen_names.add(key)
+                reg.fields_by_name = {f.name: f for f in reg.fields}
+                self.all_registers.append(reg)
+                self.all_by_periph[pname][reg.name] = reg
                 off = reg.offset_in_window
                 if off is None:
                     continue
@@ -230,7 +248,7 @@ class RegisterModel:
         return RP_STATUS_OK, event
 
     def reset(self):
-        for _, _, reg in self.registers:
+        for reg in self.all_registers:
             reg.value = reg.reset_value
             reg.written_once_mask = 0
 
@@ -263,12 +281,13 @@ def _put_u64(v):
 
 class StubPeerServer:
     def __init__(self, model, socket_path, log_path=None, hz=100000000,
-                 name="openvecu-svd-stub"):
+                 name="openvecu-svd-stub", engine=None):
         self.model = model
         self.socket_path = socket_path
         self.log_path = log_path
         self.hz = hz
         self.name = name
+        self.engine = engine
         self.log_file = None
         self.stop = False
         self.hello_done = False
@@ -278,6 +297,28 @@ class StubPeerServer:
             return
         self.log_file.write(json.dumps(event, sort_keys=True) + "\n")
         self.log_file.flush()
+
+    def flush_engine_logs(self):
+        if self.engine is None:
+            return
+        for ev in self.engine.drain_log_events():
+            self.log(ev)
+
+    def send_irq_edges(self, conn):
+        if self.engine is None:
+            return
+        for edge in self.engine.drain_irq_edges():
+            cycle = int(edge["cycle"])
+            ns = (cycle * 1000000000) // self.hz if self.hz else 0
+            payload = struct.pack("<IIQQ", int(edge["line"]),
+                                  int(edge["level"]) & 1, cycle, ns)
+            self.send_frame(conn, RP_MSG_INTERRUPT, 0, payload)
+            self.log({
+                "event": "interrupt", "irq": int(edge["line"]),
+                "level": int(edge["level"]) & 1, "cycle": cycle, "ns": ns,
+                "qemu_cycle": self.engine.current_cycle,
+                "reason": "behavior",
+            })
 
     def send_frame(self, conn, msg_type, seq, payload=b""):
         hdr = struct.pack("<IHHII", RP_WIRE_MAGIC, msg_type, 0, seq,
@@ -317,6 +358,9 @@ class StubPeerServer:
                       "status": status})
             if status == RP_STATUS_OK:
                 self.hello_done = True
+                if self.engine is not None:
+                    self.flush_engine_logs()
+                    self.send_irq_edges(conn)
             return True
         if not self.hello_done:
             self.log({"event": "error", "reason": "no_hello"})
@@ -326,13 +370,20 @@ class StubPeerServer:
             ns = _u64(payload, 8) if len(payload) >= 32 else 0
             addr = _u64(payload, 16) if len(payload) >= 32 else 0
             size = _u32(payload, 24) if len(payload) >= 32 else 4
-            data, status, event = self.model.read(int(addr), int(size))
+            if self.engine is not None:
+                data, status, event = self.engine.read(
+                    int(addr), int(size), int(cycle))
+            else:
+                data, status, event = self.model.read(int(addr), int(size))
             resp = _put_u64(data) + _put_u64(0) + _put_u64(0) + \
                 _put_u32(status) + _put_u32(0)
             self.send_frame(conn, RP_MSG_READ_RESP, seq, resp)
             event.update({"seq": seq, "qemu_cycle": cycle, "qemu_ns": ns,
                           "delay_cycles": 0})
             self.log(event)
+            if self.engine is not None:
+                self.flush_engine_logs()
+                self.send_irq_edges(conn)
             return True
         if msg_type == RP_MSG_WRITE:
             cycle = _u64(payload, 0) if len(payload) >= 40 else 0
@@ -340,21 +391,38 @@ class StubPeerServer:
             addr = _u64(payload, 16) if len(payload) >= 40 else 0
             value = _u64(payload, 24) if len(payload) >= 40 else 0
             size = _u32(payload, 32) if len(payload) >= 40 else 4
-            status, event = self.model.write(int(addr), int(value), int(size))
+            if self.engine is not None:
+                status, event = self.engine.write(
+                    int(addr), int(value), int(size), int(cycle))
+            else:
+                status, event = self.model.write(
+                    int(addr), int(value), int(size))
             resp = _put_u64(0) + _put_u64(0) + _put_u32(status) + _put_u32(0)
             self.send_frame(conn, RP_MSG_WRITE_RESP, seq, resp)
             event.update({"seq": seq, "qemu_cycle": cycle, "qemu_ns": ns,
                           "delay_cycles": 0})
             self.log(event)
+            if self.engine is not None:
+                self.flush_engine_logs()
+                self.send_irq_edges(conn)
             return True
         if msg_type == RP_MSG_SYNC:
             cycle = _u64(payload, 0) if len(payload) >= 16 else 0
             ns = _u64(payload, 8) if len(payload) >= 16 else 0
+            if self.engine is not None:
+                try:
+                    self.engine.step_to(int(cycle))
+                except BehaviorError as e:
+                    self.log({"event": "error", "reason": "behavior",
+                              "detail": str(e)})
             resp = _put_u64(0) + _put_u64(0) + _put_u32(RP_STATUS_OK) + \
                 _put_u32(0)
             self.send_frame(conn, RP_MSG_SYNC_RESP, seq, resp)
             self.log({"event": "sync", "seq": seq, "qemu_cycle": cycle,
                       "qemu_ns": ns})
+            if self.engine is not None:
+                self.flush_engine_logs()
+                self.send_irq_edges(conn)
             return True
         self.log({"event": "error", "reason": "bad_type",
                   "type": msg_type})
@@ -435,6 +503,9 @@ def main(argv=None):
         description="Register-backed Remote-Port stub peer (SVD regs.json)")
     ap.add_argument("--socket", required=True, help="Unix socket path")
     ap.add_argument("--regs", required=True, help="regs.json from svd2vecu.py")
+    ap.add_argument("--behavior", help="behavior TOML (docs/behavior_spec.md)")
+    ap.add_argument("--bound", choices=("min", "mid", "max"), default="min",
+                    help="bounded delay selection for ranged delay_cycles")
     ap.add_argument("--log", help="JSONL access log path")
     ap.add_argument("--hz", type=int, default=100000000,
                     help="advertised peer clock in Hz")
@@ -444,11 +515,14 @@ def main(argv=None):
 
     try:
         model = load_model(args.regs, wo_read=args.wo_read)
-    except (OSError, ValueError, json.JSONDecodeError) as e:
+        engine = None
+        if args.behavior:
+            engine = BehaviorEngine(model, args.behavior, bound=args.bound)
+    except (OSError, ValueError, json.JSONDecodeError, BehaviorError) as e:
         print(f"svd_stub_peer: error: {e}", file=sys.stderr)
         return 1
     server = StubPeerServer(model, args.socket, log_path=args.log,
-                            hz=args.hz)
+                            hz=args.hz, engine=engine)
 
     def on_signal(sig, frame):
         server.stop = True
@@ -459,7 +533,7 @@ def main(argv=None):
         signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     try:
         return server.serve()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, BehaviorError) as e:
         print(f"svd_stub_peer: error: {e}", file=sys.stderr)
         return 1
 

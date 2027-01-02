@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 jrvrc
-"""Replace verbatim datasheet quotations in a timing description by hashed page references.
+"""Replace verbatim datasheet quotations in a timing/behavior description by hashed page references.
 
 usage: redact_sources.py model.toml datasheet.txt output.toml
+
+Works on both timing TOMLs and behavior.toml files (any `source = "..."` or
+`sources = [...]` line, including nested `[peripheral.<NAME>]` sections).
 
 The datasheet2timing agent writes verbatim quotations in its sources so that they can be
 checked against the datasheet text. To distribute a description without reproducing the

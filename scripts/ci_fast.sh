@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 export PYTHONDONTWRITEBYTECODE=1
 
-echo "== [1/9] green-only tracked-file audit (pdf/xsd/verbatim/svd)"
+echo "== [1/10] green-only tracked-file audit (pdf/xsd/verbatim/svd)"
 ROOT="$ROOT" python3 - <<'PYAUDIT'
 import os
 import subprocess
@@ -45,7 +45,7 @@ assert not bad, f"disallowed files present: {sorted(bad)}"
 print(f"green-only files: ok ({len(paths)} paths; only {allowed_svd} allowed)")
 PYAUDIT
 
-echo "== [2/9] Python syntax (py_compile)"
+echo "== [2/10] Python syntax (py_compile)"
 ROOT="$ROOT" python3 - <<'PY'
 import glob
 import os
@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix="ci_pyc.") as td:
 print(f"py_compile: ok ({len(files)} files)")
 PY
 
-echo "== [3/9] tmc.py schema: all models, core/soc extends, conflict params"
+echo "== [3/10] tmc.py schema: all models, core/soc extends, conflict params"
 ROOT="$ROOT" TMP="$TMP" python3 - <<'PY'
 import glob
 import os
@@ -181,7 +181,7 @@ assert run_tmc(a, os.path.join(tmp, "cycle.tm")).returncode != 0, \
 print(f"tmc: ok ({len(models)} shipped models + synthetic extends/conflict checks)")
 PY
 
-echo "== [4/9] check_sources.py + redact_sources.py round-trip"
+echo "== [4/10] check_sources.py + redact_sources.py round-trip"
 ROOT="$ROOT" TMP="$TMP" python3 - <<'PY'
 import os
 import subprocess
@@ -265,7 +265,7 @@ assert p.returncode != 0, "check_sources accepted an absent quotation"
 print("sources/redact: ok (quotes checked, redacted, re-checked, bad quote rejected)")
 PY
 
-echo "== [5/9] diff_runs.py + calibrate.py unit/smoke checks"
+echo "== [5/10] diff_runs.py + calibrate.py unit/smoke checks"
 ROOT="$ROOT" TMP="$TMP" python3 - <<'PY'
 import json
 import os
@@ -361,7 +361,7 @@ assert p.returncode == 0 and "no residual" in p.stdout
 print("diff_runs/calibrate: ok (text/folded/trace diff + residual flagging)")
 PY
 
-echo "== [6/9] rp_wire.h / standalone rp_peer build + protocol smoke"
+echo "== [6/10] rp_wire.h / standalone rp_peer build + protocol smoke"
 if command -v cmake > /dev/null 2>&1 && command -v gcc > /dev/null 2>&1; then
     COSIM_BUILD="$TMP/cosim-build" bash scripts/build_cosim.sh
     test -x "$TMP/cosim-build/rp_peer"
@@ -455,10 +455,13 @@ else
     echo "SYNC: rp_peer build skipped (cmake and/or gcc not installed)"
 fi
 
-echo "== [7/9] svd2vecu.py + svd_stub_peer.py checks (no QEMU)"
+echo "== [7/10] svd2vecu.py + svd_stub_peer.py checks (no QEMU)"
 python3 scripts/check_svd2vecu.py
 
-echo "== [8/9] QEMU patch series: forbidden paths + diffstat"
+echo "== [8/10] behavior_engine.py + fixture + stub peer checks (no QEMU)"
+python3 scripts/check_behavior.py
+
+echo "== [9/10] QEMU patch series: forbidden paths + diffstat"
 ROOT="$ROOT" TMP="$TMP" python3 - <<'PY'
 import glob
 import os
@@ -494,7 +497,7 @@ for f in sorted(files):
     print(f"  {f} (+{files[f][0]}/-{files[f][1]})")
 PY
 
-echo "== [9/9] QEMU disassembly snapshot"
+echo "== [10/10] QEMU disassembly snapshot"
 if [ -x build-qemu/qemu-system-riscv32 ] && \
    [ -f plugin/libcyclemodel.so ]; then
     python3 scripts/check_disasm.py

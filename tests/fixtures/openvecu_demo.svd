@@ -595,6 +595,154 @@
             </field>
           </fields>
         </register>
+        <register>
+          <name>TIMER_CTRL</name>
+          <description>OPENVECU_PROSE_SENTINEL Timer control register description.</description>
+          <addressOffset>0x20</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>ENABLE</name>
+              <description>OPENVECU_PROSE_SENTINEL Timer enable field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TIMER_PERIOD</name>
+          <description>OPENVECU_PROSE_SENTINEL Timer period register description.</description>
+          <addressOffset>0x24</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000008</resetValue>
+          <fields>
+            <field>
+              <name>PERIOD</name>
+              <description>OPENVECU_PROSE_SENTINEL Timer period field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>16</bitWidth>
+              <access>read-write</access>
+              <resetValue>0x0008</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TIMER_COUNT</name>
+          <description>OPENVECU_PROSE_SENTINEL Timer count register description.</description>
+          <addressOffset>0x28</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>COUNT</name>
+              <description>OPENVECU_PROSE_SENTINEL Timer count field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>16</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x0000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TIMER_STATUS</name>
+          <description>OPENVECU_PROSE_SENTINEL Timer status register description.</description>
+          <addressOffset>0x2c</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <modifiedWriteValues>oneToClear</modifiedWriteValues>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>PENDING</name>
+              <description>OPENVECU_PROSE_SENTINEL Timer pending field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <modifiedWriteValues>oneToClear</modifiedWriteValues>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>WDOG_CTRL</name>
+          <description>OPENVECU_PROSE_SENTINEL Watchdog control register description.</description>
+          <addressOffset>0x30</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>ENABLE</name>
+              <description>OPENVECU_PROSE_SENTINEL Watchdog enable field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>WDOG_TIMEOUT</name>
+          <description>OPENVECU_PROSE_SENTINEL Watchdog timeout register description.</description>
+          <addressOffset>0x34</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000020</resetValue>
+          <fields>
+            <field>
+              <name>TIMEOUT</name>
+              <description>OPENVECU_PROSE_SENTINEL Watchdog timeout field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>16</bitWidth>
+              <access>read-write</access>
+              <resetValue>0x0020</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>WDOG_KICK</name>
+          <description>OPENVECU_PROSE_SENTINEL Watchdog kick register description.</description>
+          <addressOffset>0x38</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>KICK</name>
+              <description>OPENVECU_PROSE_SENTINEL Watchdog kick field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>WDOG_STATUS</name>
+          <description>OPENVECU_PROSE_SENTINEL Watchdog status register description.</description>
+          <addressOffset>0x3c</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <modifiedWriteValues>oneToClear</modifiedWriteValues>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>EXPIRED</name>
+              <description>OPENVECU_PROSE_SENTINEL Watchdog expired field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <modifiedWriteValues>oneToClear</modifiedWriteValues>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
       </registers>
     </peripheral>
     <peripheral>

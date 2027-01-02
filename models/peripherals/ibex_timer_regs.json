@@ -1,0 +1,127 @@
+{
+  "descriptions": "stripped",
+  "generator": "manual:models/peripherals/ibex_timer_regs.json",
+  "peripherals": [
+    {
+      "base": 196608,
+      "irq": 12,
+      "irq_name": "TIMER_IRQ",
+      "kind": "rp_proxy",
+      "name": "TIMER",
+      "offset_in_window": 0,
+      "registers": [
+        {
+          "access": "read-write",
+          "address": 196608,
+          "fields": [
+            {
+              "access": "read-write",
+              "bit_offset": 0,
+              "bit_width": 32,
+              "modified_write_values": "modify",
+              "name": "VALUE",
+              "reset_value": 0
+            }
+          ],
+          "modified_write_values": "modify",
+          "name": "MTIME",
+          "offset": 0,
+          "offset_in_window": 0,
+          "read_mask": 4294967295,
+          "reset_value": 0,
+          "size": 4,
+          "size_bits": 32,
+          "w1c_mask": 0,
+          "wo_mask": 0,
+          "write_mask": 4294967295,
+          "write_once_mask": 0
+        },
+        {
+          "access": "read-write",
+          "address": 196612,
+          "fields": [
+            {
+              "access": "read-write",
+              "bit_offset": 0,
+              "bit_width": 32,
+              "modified_write_values": "modify",
+              "name": "VALUE",
+              "reset_value": 0
+            }
+          ],
+          "modified_write_values": "modify",
+          "name": "MTIMEH",
+          "offset": 4,
+          "offset_in_window": 4,
+          "read_mask": 4294967295,
+          "reset_value": 0,
+          "size": 4,
+          "size_bits": 32,
+          "w1c_mask": 0,
+          "wo_mask": 0,
+          "write_mask": 4294967295,
+          "write_once_mask": 0
+        },
+        {
+          "access": "read-write",
+          "address": 196616,
+          "fields": [
+            {
+              "access": "read-write",
+              "bit_offset": 0,
+              "bit_width": 32,
+              "modified_write_values": "modify",
+              "name": "VALUE",
+              "reset_value": 0
+            }
+          ],
+          "modified_write_values": "modify",
+          "name": "MTIMECMP",
+          "offset": 8,
+          "offset_in_window": 8,
+          "read_mask": 4294967295,
+          "reset_value": 0,
+          "size": 4,
+          "size_bits": 32,
+          "w1c_mask": 0,
+          "wo_mask": 0,
+          "write_mask": 4294967295,
+          "write_once_mask": 0
+        },
+        {
+          "access": "read-write",
+          "address": 196620,
+          "fields": [
+            {
+              "access": "read-write",
+              "bit_offset": 0,
+              "bit_width": 32,
+              "modified_write_values": "modify",
+              "name": "VALUE",
+              "reset_value": 0
+            }
+          ],
+          "modified_write_values": "modify",
+          "name": "MTIMECMPH",
+          "offset": 12,
+          "offset_in_window": 12,
+          "read_mask": 4294967295,
+          "reset_value": 0,
+          "size": 4,
+          "size_bits": 32,
+          "w1c_mask": 0,
+          "wo_mask": 0,
+          "write_mask": 4294967295,
+          "write_once_mask": 0
+        }
+      ],
+      "size": 1024
+    }
+  ],
+  "schema": "openvecu.regs.v1",
+  "source": "paraphrased from Ibex examples/simple_system/README.md System Memory Map (Apache-2.0)",
+  "window": {
+    "base": 196608,
+    "size": 4096
+  }
+}

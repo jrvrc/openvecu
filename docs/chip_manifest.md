@@ -170,3 +170,14 @@ and a 16550 UART, optionally attaches the `rp_proxy` window when
 `rp-proxy-socket=<path>` is given, and maps all `stub` (and socket-less
 `rp_proxy`) peripherals with `create_unimplemented_device()`. The machine is
 a RISC-V skeleton; other ISA families are future work.
+
+## Behavior
+
+`scripts/svd_stub_peer.py --behavior <behavior.toml>` adds declarative
+peripheral behavior (delayed writes, read side effects, timers, watchdogs and
+IRQs) to the register-backed peer; the format and safe expression boundary are
+in [`behavior_spec.md`](behavior_spec.md), the agent workflow in
+[`datasheet2periph_agent.md`](datasheet2periph_agent.md), and the synthetic
+fixture is `tests/fixtures/openvecu_demo_behavior.toml`. End-to-end and real
+Verilator Ibex timer RTL checks are `scripts/test_behavior_demo.sh` and
+`scripts/validate_behavior_rtl.sh`.

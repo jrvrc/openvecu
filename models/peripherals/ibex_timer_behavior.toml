@@ -1,0 +1,37 @@
+# Copyright (c) 2026 jrvrc
+# SPDX-License-Identifier: Apache-2.0
+#
+# Behavior description for the Ibex simple-system machine timer
+# (ibex/shared/rtl/timer.sv, Apache-2.0, Copyright lowRISC contributors).
+# Authored from the documented register map in Ibex's
+# examples/simple_system/README.md and the standard RISC-V machine timer
+# semantics (RISC-V Privileged Specification 1.11 section 3.1.10). It was not
+# tuned to the RTL; the one documented side effect that the pinned RTL latches
+# the interrupt until mtimecmp is written is recorded in docs/validation.md as
+# a doc-vs-RTL discrepancy rather than silently encoded here.
+
+version = 1
+license = "Apache-2.0"
+source = "Ibex examples/simple_system README System Memory Map (paraphrased: mtime at 0x30000, mtimeh at 0x30004, mtimecmp at 0x30008, mtimecmph at 0x3000C); RISC-V Privileged Specification 1.11 section 3.1.10 machine timer semantics"
+assumed = true
+
+[peripheral.TIMER]
+
+[[peripheral.TIMER.timer]]
+name = "MTIMER"
+enable = "1"
+mode = "compare"
+counter_reg = "MTIME"
+counter_hi_reg = "MTIMEH"
+compare_reg = "MTIMECMP"
+compare_hi_reg = "MTIMECMPH"
+on_expire = "timer_compare"
+latch_until_compare_write = false
+source = "paraphrased from Ibex simple_system README and RISC-V Privileged Spec 3.1.10: mtime increments every cycle; the timer interrupt is asserted while mtime >= mtimecmp and is cleared by writing mtimecmp. Registered one-cycle output timing is assumed."
+assumed = true
+
+[[peripheral.TIMER.irq]]
+line = 12
+when = "MTIMER.pending"
+source = "paraphrased from Ibex simple_system README and RISC-V Privileged Spec 3.1.10: the standard RISC-V machine timer interrupt output. Registered one-cycle output timing is assumed."
+assumed = true

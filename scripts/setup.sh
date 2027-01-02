@@ -11,7 +11,8 @@
 #           rtl-sources  clone PicoRV32, Ibex and Hazard3 at pinned commits
 #           ibex-sources create the Python venv (FuseSoC) and generate Ibex's Verilator file list
 #           plugin       build plugin/libcyclemodel.so
-#           harnesses    build the Verilator harnesses (PicoRV32, Ibex, Hazard3)
+#           harnesses    build the Verilator harnesses (PicoRV32, Ibex, Hazard3,
+#                        Ibex example-timer peripheral for behavior RTL checks)
 #           firmware     build the test firmware for RISC-V and the rp_proxy demo
 #           cosim        build the standalone Remote-Port peer (SystemC/SIL Kit peers optional)
 #
@@ -127,6 +128,7 @@ stage_harnesses() {
     make -C rtl 2>&1 | tail -2
     bash ibex_sim/build_ibex.sh 2>&1 | tail -2
     bash hazard3_sim/build_hazard3.sh 2>&1 | tail -2
+    bash periph_sim/build_periph.sh 2>&1 | tail -2
 }
 
 stage_firmware() {

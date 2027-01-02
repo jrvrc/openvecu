@@ -25,6 +25,14 @@ with an exact cycle timestamp.*
 
 ## Overview
 
+- **Three-TOML MCU model, all Apache-2.0 outside QEMU:** `chip.toml` /
+  `regs.json` describe the register map from an SVD (`svd2vecu.py`),
+  `timing.toml` describes instruction/memory timing (`datasheet2timing`), and
+  `behavior.toml` describes peripheral register behavior (`on_write`/`on_read`,
+  timers, watchdogs, IRQs, bounded delays and provenance) with a strict
+  allowlisted AST evaluator — no `eval`/`exec`, no QEMU edits. See
+  [`docs/behavior_spec.md`](docs/behavior_spec.md) and
+  [`docs/datasheet2periph_agent.md`](docs/datasheet2periph_agent.md).
 - **Closed-loop, faster than real time:** `bash scripts/demo_level4.sh` runs
   one unmodified ELF (`fw_rp/rt_demo.elf`,
   sha256 `541d27c2e448341939c3308ad976e5ba2de2233a4f25c9c3097f49504311d3a0`)
@@ -167,6 +175,21 @@ SYNC delay advances guest/plugin time immediately. No QEMU core clock/icount
 file is touched. [`docs/rp_proxy.md`](docs/rp_proxy.md) is the normative wire
 and timestamp contract.
 
+### Three-TOML MCU model (pure Apache-2.0 outside QEMU)
+
+1. `chip.toml` / `chip.cfg` / `regs.json` — SVD + board metadata →
+   `scripts/svd2vecu.py`; `openvecu-generic` boots it without per-chip QEMU C.
+2. `timing.toml` / `soc.toml` — instruction/memory costs →
+   `scripts/tmc.py` + `plugin/cyclemodel.c`.
+3. `behavior.toml` — declarative peripheral behavior → `scripts/behavior_engine.py`
+   + `scripts/svd_stub_peer.py --behavior`; safe AST expressions, `source` /
+   `assumed` / `[min, max]` provenance, `kind = "conflict"` ranges, timers,
+   watchdogs, IRQ lines and an `external = "silkit:..." | "systemc:..."` escape
+   hatch. It is validated against the real Verilator Ibex example timer in
+   `periph_sim/` with `bash scripts/validate_behavior_rtl.sh`; see
+   [`docs/behavior_spec.md`](docs/behavior_spec.md) and
+   [`docs/datasheet2periph_agent.md`](docs/datasheet2periph_agent.md).
+
 ## Supported chips — and adding any other core or MCU
 
 `openvecu` is not limited to the three reference examples. Support falls into
@@ -207,9 +230,14 @@ pure configuration plus an SVD — no hand-written per-chip QEMU C code:
    RAM/ROM/Flash stay local in QEMU, declared `rp_proxy` windows cross the
    socket, and `stub` windows use `create_unimplemented_device()`.
 4. Use `scripts/svd_stub_peer.py` for register-level peripheral behavior from
-   `regs.json` (RO/RW/WO/W1C/write-once), or attach a real peer; validate
-   `soc.toml` with `scripts/tmc.py` and run
-   `bash scripts/test_generic_machine.sh` on the synthetic fixture.
+   `regs.json` (RO/RW/WO/W1C/write-once), optionally with
+   `--behavior <behavior.toml> --bound min|mid|max` for declarative delayed
+   actions, read side effects, timers, watchdogs and IRQ/interrupt frames
+   ([`docs/behavior_spec.md`](docs/behavior_spec.md), agent workflow in
+   [`docs/datasheet2periph_agent.md`](docs/datasheet2periph_agent.md)), or
+   attach a real peer. Validate `soc.toml` with `scripts/tmc.py` and run
+   `bash scripts/test_generic_machine.sh` and
+   `bash scripts/test_behavior_demo.sh` on the synthetic fixtures.
 
 For other machines/ISAs, clone the closest `hw/<arch>/` SoC as a new machine
 and wire a thin bootable skeleton: CPU plus exact Flash/SRAM/TCM
@@ -239,7 +267,9 @@ intervals unless calibrated against RTL or silicon.
 bash scripts/demo_level4.sh        # flat pass vs. timed deadline overrun + speed probe
 bash scripts/test_rp_proxy.sh      # conformance: registers, bus error, IRQ, DMA, SYNC
 bash scripts/test_generic_machine.sh # SVD->config generic machine + stub/rp peers
-bash scripts/ci_fast.sh            # fast schema/provenance/tool/peer/patch checks
+bash scripts/test_behavior_demo.sh # behavior.toml handshake/timer IRQ/watchdog over rp_proxy
+bash scripts/validate_behavior_rtl.sh # behavior.toml vs real Verilator Ibex timer RTL
+bash scripts/ci_fast.sh            # fast schema/provenance/tool/peer/behavior/patch checks
 bash scripts/run_checks.sh         # full regression: time control, sweeps, feature checks
 ```
 
@@ -352,6 +382,15 @@ cycles_min=<min> cycles_max=<max> cycles_driven=<driven>` and, when `rp=on`,
   socket, and **`bash scripts/test_generic_machine.sh`** boots unmodified ELFs
   on `-M openvecu-generic,chip=...` against the stub and `rp_peer` peers; see
   [`docs/chip_manifest.md`](docs/chip_manifest.md).
+- **`python3 scripts/behavior_engine.py` consumer / `python3
+  scripts/check_behavior.py` / `bash scripts/test_behavior_demo.sh`** —
+  declarative `behavior.toml` validation and unit/negative/security checks,
+  end-to-end delayed handshake + timer IRQ + watchdog over `rp_proxy`, and
+  **`bash scripts/validate_behavior_rtl.sh`** differential trace replay of
+  `models/peripherals/ibex_timer_behavior.toml` against the real fetched
+  Ibex example timer RTL in `periph_sim/`; see
+  [`docs/behavior_spec.md`](docs/behavior_spec.md) and
+  [`docs/datasheet2periph_agent.md`](docs/datasheet2periph_agent.md).
 - **`bash scripts/run_checks.sh`** — full regression (time control, sweeps,
   feature checks, disassembly snapshot); `scripts/ci_fast.sh` is
   the fast, container-free subset used by CI.
@@ -406,7 +445,17 @@ a WCET certification tool. Known limitations:
 - **Remote-Port transport:** MMIO is strictly synchronous/blocking with one
   outstanding request; DMA uses 256-byte frames through a main-loop bottom
   half; there is no non-blocking split-transaction queue or shared-memory fast
-  path.
+  path. `svd_stub_peer.py` serves one connection and has no DMA path, but with
+  `--behavior` it emits asynchronous `INTERRUPT` frames and drives delayed
+  actions/timers/watchdogs purely from virtual cycle timestamps (no host
+  sleeps).
+- **Peripheral behavior DSL:** `behavior.toml` models MMIO-visible delayed
+  actions, read side effects, periodic/oneshot/compare timers, watchdogs and
+  IRQ lines; it is not an RTL/SystemC replacement for DMA, USB, Ethernet,
+  CAN-FD, FIFO protocols or bus masters (use `external = "silkit:..."` /
+  `"systemc:..."`). The real-RTL check covers the Apache-2.0 Ibex example
+  timer and records its documented-level-vs-RTL interrupt-latch discrepancy in
+  [`docs/validation.md`](docs/validation.md); the DSL itself adds no QEMU code.
 - **Time control and QEMU timers:** `timectl=on` uses asynchronous
   `qemu_plugin_update_ns()` and, without `-icount`, QEMU's virtual clock is
   host-monotonic, so it is paced to ~1× wall time. The closed-loop/speed path
@@ -473,6 +522,7 @@ LICENSE.md, LICENSES/, NOTICE   per-file licensing (GPL-2.0-or-later plugin/patc
 Containerfile, .dockerignore    reproducible build image (SystemC/SIL Kit optional, not built locally)
 .github/workflows/ci.yml   fast CI workflow invoking scripts/ci_fast.sh
 agents.md                  datasheet2timing agent specification (not modified)
+docs/datasheet2periph_agent.md   separate datasheet2periph agent specification
 plugin/                    cyclemodel.c, rp_proxy_hooks.h, silkit_bridge.* (GPL-2.0-or-later)
 patches/qemu-11.1.4/       three-commit git format-patch series: hw/misc/rp_proxy.c, opt-in virt
                            attachment, and hw/riscv/openvecu_generic.c (GPL)
@@ -481,14 +531,17 @@ build-qemu/                local QEMU build (ignored)
 cosim/                     rp_wire.h, standalone rp_peer.c, SystemC TLM-2.0 sc_rp_peer.cpp,
                            silkit_monitor.cpp, CMakeLists.txt (Apache-2.0)
 silkit/                    optional legacy observe-only SIL Kit bridge + node publisher
-models/                    core/, soc/, flat.toml, stable wrappers
-fw/, fw_rp/                RISC-V and Remote-Port/demo bare-metal firmware (including svd_probe)
-tests/fixtures/            synthetic Apache-2.0 openvecu_demo.svd + board TOML
-rtl/, ibex_sim/, hazard3_sim/   Verilator harnesses for PicoRV32, Ibex and Hazard3
+models/                    core/, soc/, peripherals/ (Ibex timer behavior+regs), flat.toml, wrappers
+fw/, fw_rp/                RISC-V and Remote-Port/demo bare-metal firmware (svd_probe, behavior_probe)
+tests/fixtures/            synthetic Apache-2.0 openvecu_demo.svd + board + behavior TOML
+rtl/, ibex_sim/, hazard3_sim/, periph_sim/   Verilator harnesses for PicoRV32, Ibex,
+                           Hazard3 and the fetched Ibex example timer peripheral
 datasheets/                local datasheet extraction notes (text not distributed)
-scripts/                   setup/build/check/sweep/bench/ci_fast/calibrate/diff/peer/svd2vecu tests
+scripts/                   setup/build/check/sweep/bench/ci_fast/calibrate/diff/peer/svd2vecu/
+                           behavior_engine/check_behavior/verify_behavior_rtl tests
 docs/                      validation.md, engineering_findings.md, rp_proxy.md, timing_spec.md,
-                           chip_manifest.md, qemu_rebase.md, research_options.md, demo_level4.gif
+                           behavior_spec.md, datasheet2periph_agent.md, chip_manifest.md,
+                           qemu_rebase.md, research_options.md, demo_level4.gif
 ```
 
 Docs: [`docs/validation.md`](docs/validation.md) (full measured log),
@@ -496,14 +549,18 @@ Docs: [`docs/validation.md`](docs/validation.md) (full measured log),
 and divide calibration findings),
 [`docs/rp_proxy.md`](docs/rp_proxy.md) (Remote-Port wire and timestamp
 contract), [`docs/timing_spec.md`](docs/timing_spec.md) (TOML schema and
-compiled `.tm` format), [`docs/chip_manifest.md`](docs/chip_manifest.md)
+compiled `.tm` format), [`docs/behavior_spec.md`](docs/behavior_spec.md)
+(peripheral behavior DSL), [`docs/datasheet2periph_agent.md`](docs/datasheet2periph_agent.md)
+(datasheet2periph agent), [`docs/chip_manifest.md`](docs/chip_manifest.md)
 (SVD/board-to-chip config and `openvecu-generic`),
 [`docs/qemu_rebase.md`](docs/qemu_rebase.md) (next-QEMU checklist),
 [`docs/research_options.md`](docs/research_options.md) (research notes).
 
 Key scripts: `setup.sh`, `run_checks.sh`, `ci_fast.sh`, `demo_level4.sh`,
-`test_rp_proxy.sh`, `test_generic_machine.sh`, `svd2vecu.py`,
-`svd_stub_peer.py`, `check_svd2vecu.py`, `bench_speed.sh`/`bench_speed.py`,
+`test_rp_proxy.sh`, `test_generic_machine.sh`, `test_behavior_demo.sh`,
+`svd2vecu.py`, `svd_stub_peer.py`, `check_svd2vecu.py`, `behavior_engine.py`,
+`check_behavior.py`, `verify_behavior_rtl.py`, `validate_behavior_rtl.sh`,
+`bench_speed.sh`/`bench_speed.py`,
 `tmc.py`, `check_disasm.py`, `check_phase1.py`, `check_phase2.py`,
 `calibrate.py`, `diff_runs.py`, `elf_symbols.py`, `build_plugin.sh`,
 `build_cosim.sh`, `validate.sh`/`sweep.sh`/`equiv.sh`/`exit_check.sh`,
@@ -530,13 +587,22 @@ Per-file licences are in [`LICENSE.md`](LICENSE.md),
   `hw/riscv/openvecu_generic.c`): **GPL-2.0-or-later**;
 - `ibex_sim/ibex_wrap.sv`: **Apache-2.0**, copyright lowRISC contributors
   (adapted from Ibex);
+- `periph_sim/` (`ibex_timer_wrap.sv`, `tb_ibex_timer.cpp`,
+  `build_periph.sh`): **Apache-2.0**, copyright jrvrc, thin harness around the
+  fetched Ibex example timer RTL (not distributed; upstream notice in
+  [`NOTICE`](NOTICE));
 - `hazard3_sim/` (`hazard3_wrap.v`, `tb_hazard3.cpp`, `build_hazard3.sh`):
   **Apache-2.0**, thin harness around the fetched Hazard3 RTL;
 - `tests/fixtures/openvecu_demo.svd`,
-  `tests/fixtures/openvecu_demo_board.toml`, `scripts/svd2vecu.py`,
+  `tests/fixtures/openvecu_demo_board.toml`,
+  `tests/fixtures/openvecu_demo_behavior.toml`, `scripts/svd2vecu.py`,
   `scripts/svd_stub_peer.py`, `scripts/check_svd2vecu.py`,
-  `scripts/test_generic_machine.sh`, `fw_rp/svd_probe.c`: **Apache-2.0**
-  (synthetic fixture and original tooling; no vendor SVD or schema is tracked);
+  `scripts/test_generic_machine.sh`, `scripts/behavior_engine.py`,
+  `scripts/check_behavior.py`, `scripts/test_behavior_demo.sh`,
+  `scripts/verify_behavior_rtl.py`, `scripts/validate_behavior_rtl.sh`,
+  `fw_rp/svd_probe.c`, `fw_rp/behavior_probe.c`: **Apache-2.0**
+  (synthetic fixtures and original tooling; no vendor SVD, schema, prose or
+  RTL is tracked);
 - everything else (models, peers, firmware, scripts, docs,
   `docs/demo_level4.gif`, `Containerfile`, CI): **Apache-2.0**;
 - PicoRV32 RTL and its upstream license (ISC, Copyright Claire Xenia Wolf):

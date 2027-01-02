@@ -1490,3 +1490,187 @@ arrays, 64-bit registers and modified-write modes other than `oneToClear`;
 there is no cycle-timing comparison for the generic machine (the timing overlay
 is a `soc.toml` skeleton validated by `tmc.py`, with wait states marked
 `assumed = true`); no QEMU core files were modified.
+
+## Declarative peripheral behavior (`behavior.toml`), `datasheet2periph` and real Ibex timer RTL validation (2027-01-02)
+
+Added the third Apache-2.0 pillar outside QEMU: a strict, safe declarative
+peripheral behavior DSL, integrated with the Remote-Port stub peer and
+differentially validated against a real open-source Verilator RTL peripheral.
+Zero files under `patches/qemu-11.1.4/`, `plugin/`, `target/`, `tcg/`,
+`accel/`, `softmmu/` or `vl.c` were changed (`patches` remains 3 commits,
+9 files, +2004/-0).
+
+- **Specification and agent:** `docs/behavior_spec.md` defines version 1 of
+  the TOML schema (provenance defaults, `[peripheral.<NAME>]`, `on_write`,
+  `on_read`, `timer`, `watchdog`, `irq`, action ops, bounded delay ranges,
+  `kind = "conflict"` with at least two sources, `external = "silkit:..."` /
+  `"systemc:..."` escape hatch, scheduling order, logging, non-goals).
+  `docs/datasheet2periph_agent.md` is a separate Apache-2.0 agent
+  specification (it does not modify `agents.md`): docs/register-map-only
+  information barrier (never `.sv` RTL), allowed tools, contradiction-as-range
+  policy, optional virtual-time polling bring-up loop and verification
+  criteria. `scripts/check_sources.py` now walks behavior rule/action/on_expire
+  sources as well as timing sources; `scripts/redact_sources.py` works on the
+  same `source`/`sources` lines without breaking existing timing TOMLs.
+- **Safe engine:** `scripts/behavior_engine.py` (stdlib only) parses
+  expressions with Python `ast` and a strict allowlist (integer/boolean
+  constants, `val`/`reg`/`cycle`, `REG.value`, `REG.FIELD`, timer/watchdog
+  pseudo attributes, arithmetic/bitwise/comparison/boolean ops, ternary);
+  calls, lambdas, comprehensions, subscripts, dunder attributes, strings and
+  unknown names are rejected; there is no `eval()`, `exec()` or dynamic
+  import. It validates unknown peripherals/registers/fields, duplicate
+  timer/watchdog/rule names, invalid IRQ lines, illegal delay ranges, missing
+  source, bad conflict provenance and expression/runtime limits. The
+  discrete-event scheduler implements `--bound min|mid|max`, delayed
+  `set`/`clear`/`toggle`/`copy`/`write` actions, read-to-clear/`return_expr`/
+  `auto_inc`/`set`, periodic/oneshot/compare timers (with optional high-half
+  and prescaler registers), watchdog kick/reload/expiry events, IRQ level
+  evaluation with exact edge cycles and an external-peripheral handler API.
+- **Peer integration:** `scripts/svd_stub_peer.py` adds `--behavior <toml>`
+  and `--bound min|mid|max`. It advances the engine with the QEMU plugin's
+  exact `READ`/`WRITE`/`SYNC` virtual `cycle` timestamps (no host wall-clock
+  sleeps), emits `RP_MSG_INTERRUPT` frames (`irq:u32, level:u32, cycle:u64,
+  ns:u64`) when IRQ levels change, and logs symbolic `rule_fired`,
+  `action_scheduled`, `action_applied`, `timer_expire`, `watchdog_expire`,
+  `behavior_event`, `irq_edge` and `interrupt` JSONL events. Without
+  `--behavior` its existing register behavior/logging is unchanged.
+- **Synthetic fixture and fast checks:** `tests/fixtures/openvecu_demo.svd`
+  (new sha256
+  `e3872aaec7adf17336e0e28f61a74f170c9f2bf0722aa0146be83709191e69ea`)
+  extends the self-authored SYSCTRL block with `TIMER_CTRL`, `TIMER_PERIOD`,
+  `TIMER_COUNT`, `TIMER_STATUS` (W1C/read-to-clear), `WDOG_CTRL`,
+  `WDOG_TIMEOUT`, `WDOG_KICK` and `WDOG_STATUS` while preserving all prior
+  registers. `tests/fixtures/openvecu_demo_behavior.toml` (sha256
+  `81b28c43084a98b17af6bf644cfc5a9c1d2d9cc81b791df52205080d579dba6a`)
+  models a 4..6-cycle delayed `COMMAND` handshake → `STATUS.LOCKED`, a
+  periodic timer with read-to-clear `TIMER_STATUS.PENDING`, IRQ line 12 with
+  `CTRL.IRQ_EN` mask, and a watchdog kick/reload/`watchdog_reset` rule.
+  `scripts/check_behavior.py` covers all three bounds, exact delay/timer/IRQ/
+  watchdog cycles, conflict provenance, all action ops and on_read helpers,
+  20 negative/security cases (`__import__`, attribute calls, dunder attributes,
+  `eval`, unknown registers/fields, missing source, invalid IRQ line, duplicate
+  timers, bad delay ranges, unknown keys/version, external misuse, width
+  mismatch), external hatch behavior, `check_sources`/`redact_sources`
+  round-trip on behavior TOML, and a full Unix-socket peer protocol test
+  verifying INTERRUPT framing (cycles 209/210, ns = cycle×10) and symbolic
+  JSONL logs. It is wired into `scripts/ci_fast.sh`.
+- **End-to-end generic machine:** `fw_rp/behavior_probe.c` (new
+  `behavior_probe.elf`; existing `rp_test.elf`, `rt_demo.elf`, `svd_probe.elf`
+  sources unchanged) exercises delayed handshake set/clear, timer IRQ through
+  PLIC source 12 into the guest ISR, read-to-clear, and watchdog kicks followed
+  by expiry over `rp_proxy`. `scripts/test_behavior_demo.sh` boots it on
+  `-M openvecu-generic,chip=...` with the cyclemodel plugin and
+  `svd_stub_peer.py --behavior --bound mid`, then verifies from the peer log
+  that the delayed action applied at `write_cycle+5`, timer expiry occurred at
+  `enable_cycle+256`, IRQ edges/interrupt frames occurred at exact timer and
+  read-to-clear cycles, and the watchdog expired at `last_kick_cycle+20000`.
+- **Real open-RTL peripheral validation:** selected the Ibex simple-system
+  example timer `ibex/shared/rtl/timer.sv` at pinned Ibex commit
+  `741f02acd1a9dddf5d4ce04a7274b97a04b60264`. Upstream file header:
+  `Copyright lowRISC contributors`, `SPDX-License-Identifier: Apache-2.0`
+  (checked `ibex/LICENSE`, Apache License 2.0); no new third-party repo is
+  fetched and no upstream RTL is vendored. `periph_sim/ibex_timer_wrap.sv`
+  (Apache-2.0, upstream notice preserved), `periph_sim/tb_ibex_timer.cpp` and
+  `periph_sim/build_periph.sh` replay a deterministic scripted trace of
+  `(cycle, READ/WRITE, offset, wdata)` through the real Verilator RTL and log
+  `(cycle, rdata, err, irq)`. `models/peripherals/ibex_timer_regs.json`
+  (sha256 `d6f7506af18b0a77e6b4a718ce681d43add818d193232b0fd88bed94f28ae40c`)
+  and `models/peripherals/ibex_timer_behavior.toml` (sha256
+  `64fbf595f9e22efa80dfc729fe6ec18f71be17798e89337699d60d87eee7aa65`) were
+  authored from the Ibex `examples/simple_system/README.md` System Memory Map
+  (mtime 0x30000, mtimeh 0x30004, mtimecmp 0x30008, mtimecmph 0x3000C) and
+  standard RISC-V machine-timer semantics (Privileged Spec 1.11 §3.1.10),
+  with `assumed = true` for the registered one-cycle interrupt output; they
+  contain no vendor prose and no RTL copy.
+- **Doc-vs-RTL discrepancy found and recorded:** the pinned Ibex timer RTL
+  keeps its interrupt asserted once the compare condition has been met and
+  clears it only on a compare-register write, whereas the documented RISC-V
+  machine-timer level semantics deasserts when `mtime < mtimecmp`.
+  `models/peripherals/ibex_timer_behavior.toml`
+  keeps the documented level semantics (not silently tuned); the main trace
+  (which does not lower `mtime` below `mtimecmp` while the IRQ is high) is
+  identical, and a separate discrepancy trace in `verify_behavior_rtl.py`
+  confirms and prints the mismatch: on lowering `mtime` below `mtimecmp` the
+  documented model deasserts the IRQ at cycle 13, while the pinned RTL keeps
+  it asserted until the `mtimecmp` write at cycle 16 (documented-model edges
+  `[(1,1),(2,0),(7,1),(13,0),(32,1)]` vs RTL
+  `[(1,1),(2,0),(7,1),(16,0),(32,1)]`).
+
+Validation results, all exit 0 (2027-01-02):
+
+```text
+bash scripts/ci_fast.sh:
+  green-only files: ok (135 paths; only tests/fixtures/openvecu_demo.svd allowed)
+  py_compile: ok (20 files)
+  tmc: ok (13 shipped models + synthetic extends/conflict checks)
+  sources/redact: ok; diff_runs/calibrate: ok
+  rp peer smoke: ok (HELLO/READ/WRITE/SYNC, clean shutdown)
+  svd2vecu: ok (artifacts, stripper, tmc overlay, negatives, stub peer RO/RW/WO/W1C/write-once)
+  behavior: ok (fixture delayed/timer/irq/watchdog, bounds, conflict provenance, action ops,
+    AST/security negatives, external hatch, JSONL/interrupt peer protocol)
+  patches: 3 patches, 9 files, +2004/-0; forbidden paths: NONE
+  riscv: ok (21 instructions)
+  ci_fast: OK
+
+bash scripts/run_checks.sh: exit 0
+  PicoRV32 0/0,1/0,0/1,2/3,4/4 = 0.000 %;
+  Ibex 0/0 +0.089 % (worst 1.625 %), 1/0 0.000 %, 0/1 +0.082 %, 2/3 -0.015 %
+  (worst 0.162 %), 4/4 -0.001 % (worst 0.011 %);
+  Hazard3 0/0 -0.113 %, 1/0 -0.116 %, 0/1 -0.103 %, 2/3 -0.005 %,
+  4/4 -0.047 %; encoding/mnemonic IDENTICAL; riscv: ok (21 instructions);
+  phase1: ok; phase2: ok
+
+bash scripts/test_rp_proxy.sh: OK
+  base: ok total=12764 insns=3112 syncs=25 reads=17 writes=16
+  delay: ok requests=33 plugin_delay=1650 total_delta=1650 (insn jitter 0)
+  sync: ok syncs=25 min_delta=500 sync_delay_total=175
+  systemc: ok requests=33 syncs=25 plugin_delay=330
+  SILKIT_MONITOR events=7 expected=5; test_rp_proxy: OK
+
+bash scripts/test_generic_machine.sh: OK
+  svd2vecu: 3 peripherals, 33 registers, descriptions stripped
+  stub-peer: ok events=38 symbolic SYSCTRL RO/RW/WO/W1C/write-once verified
+  rp_peer: ok events=41 RP_TEST PASS; malformed chip.cfg rejected cleanly
+
+bash scripts/test_behavior_demo.sh: OK
+  behavior demo: ok events=825 handshake=824->+5
+  timer=2791->3047->clear@3854 watchdog_kick=20161->expire@40161
+  cycles=42509 insns=10867
+  test_behavior_demo: OK (behavior.toml driven handshake, timer IRQ, watchdog over rp_proxy)
+
+bash scripts/validate_behavior_rtl.sh: OK
+  ibex_timer main trace: IDENTICAL reads=25 irq_edges=11 cycles=298 rtl_final_irq=1
+  irq transitions: [(1,1),(8,0),(15,1),(16,0),(35,1),(38,0),(43,1),(46,0),(47,1),(50,0),(215,1)]
+  ibex_timer discrepancy probe: CONFIRMED
+    documented level model edges: [(1,1),(2,0),(7,1),(13,0),(32,1)]
+    pinned RTL edges:             [(1,1),(2,0),(7,1),(16,0),(32,1)]
+    lowering mtime below mtimecmp: engine deasserts at cycle 13, RTL latches
+    until an mtimecmp write at cycle 16
+  verify_behavior_rtl: OK (every read value and IRQ cycle matched)
+  validate_behavior_rtl: OK (real Verilator RTL trace matched; discrepancy probe reported)
+
+bash scripts/demo_level4.sh: OK
+  flat RT_DEMO PASS cycle=0xe8e1 (59883 cycles), timer_irqs=4 watchdog_kicks=5
+  timed deadline_overrun at exact cycle 0x704d=28749 (287490 ns), timer IRQs at
+  13103 and 27186, plugin cycles=31847 insns=3424
+  speed probe simulated=3.188 s wall=1.264 s simulated/wall=2.52x
+  demo_level4: OK (flat passed; timed run caught deadline overrun with exact timestamp; clean shutdown)
+```
+
+Guardrail checks:
+
+```text
+git status -- patches/qemu-11.1.4 plugin agents.md docs/level4_vecu_agent.md -> empty
+patches/qemu-11.1.4: 3 patches, 9 files, +2004/-0; forbidden QEMU core paths: NONE
+green-only guard: only tests/fixtures/openvecu_demo.svd is a tracked SVD;
+  no .pdf/.xsd/.verbatim.* or vendored third-party repo added
+new files: Apache-2.0; fetched Ibex timer RTL remains under upstream
+  Apache-2.0 (lowRISC) at pinned commit 741f02a, not vendored
+```
+
+Remaining limitations of this addition: `behavior.toml` covers MMIO-visible
+behavior (delayed actions, read side effects, timers, watchdogs, IRQs) only;
+DMA/USB/Ethernet/CAN-FD/FIFO/bus-master protocols need `external` bridges; the
+stub peer serves one connection without DMA; the real-RTL check currently
+covers the Ibex example timer only, and its documented-level-vs-RTL interrupt
+latch discrepancy is deliberately left visible; the DSL adds no QEMU code.

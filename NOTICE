@@ -53,8 +53,18 @@ QEMU (https://www.qemu.org), GPL-2.0-or-later
     contrib/plugins/ips.c, Copyright (c) 2023 Linaro Ltd, and is built against include/plugins/
     qemu-plugin.h, Copyright (C) 2017 Emilio G. Cota, Copyright (C) 2019 Linaro.
   - plugin/rp_proxy_hooks.h and patches/qemu-11.1.4/* add the optional Remote-Port proxy device
-    (hw/misc/rp_proxy.c) and its opt-in virt-machine attachment as a small git format-patch series
-    against QEMU 11.1.4; they are GPL-2.0-or-later and applied to QEMU at build time.
+    (hw/misc/rp_proxy.c), its opt-in virt-machine attachment and the config-driven
+    hw/riscv/openvecu_generic.c skeleton machine as a small git format-patch series against
+    QEMU 11.1.4; they are GPL-2.0-or-later and applied to QEMU at build time.
+  - hw/riscv/openvecu_generic.c adapts the machine initialization and boot pattern of QEMU's
+    hw/riscv/virt.c, Copyright (c) 2017 SiFive, Inc., and preserves that copyright notice and
+    the GPL-2.0-or-later header.
+
+Synthetic SVD fixture
+  tests/fixtures/openvecu_demo.svd and tests/fixtures/openvecu_demo_board.toml are original
+  work by jrvrc for openvecu, licensed Apache-2.0. No vendor SVD, CMSIS-SVD schema file or
+  vendor description prose is copied or distributed; scripts/svd2vecu.py strips all SVD
+  <description> text by default.
 
 SIL Kit (https://github.com/vectorgrp/sil-kit), MIT License
   Copyright Vector Informatik GmbH and contributors.
@@ -67,3 +77,5 @@ SystemC (https://github.com/accellera-official/systemc), Apache-2.0
   Used by the SystemC participant under silkit/ and the optional SystemC TLM-2.0 closed-loop
   peer under cosim/. Not distributed; expected to be installed by the user. The cosim/ peer
   uses stock SystemC TLM-2.0 sockets and contains no libsystemctlm-soc code.
+
+Trademarks: RISC-V, Arm, Cortex, Raspberry Pi, Vector SIL Kit, AUTOSAR and other product or project names are trademarks or registered trademarks of their respective owners; no endorsement is implied.

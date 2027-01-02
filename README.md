@@ -44,8 +44,8 @@ with an exact cycle timestamp.*
   **47.810 → 49.893 MIPS** (+4.4 %) over 55,800,035 guest instructions on
   `fw/bench_loop.elf`; stock QEMU is 54.825 MIPS and `timectl=on` stays paced
   at ~26.3 MIPS on the same build.
-- **Small, isolated QEMU delta:** two `git format-patch` commits, 7 files,
-  +935/−0; zero edits under QEMU core directories. GPL-2.0-or-later only for
+- **Small, isolated QEMU delta:** three `git format-patch` commits, 9 files,
+  +2004/−0; zero edits under QEMU core directories. GPL-2.0-or-later only for
   the plugin and QEMU patches; Apache-2.0 for models, peers, firmware, scripts,
   docs and CI.
 
@@ -61,7 +61,7 @@ method — not a closed list of supported chips.
 | Ibex wait-state sweep | worst error 20.749 % → **0.162 %** (2/3); 15.882 % → **0.011 %** (4/4); 1/0 total −2.369 % → **0.000 %** |
 | Hazard3 wait-state sweep | worst error 19.968 % → **0.674 %** (2/3, fib); max 3.641 % (1/0, documented divide mismatch); non-divide exact at 0/0, 0/1, 1/0, 4/4 |
 | RISC-V steady speed | 47.810 → **49.893 MIPS** (+4.4 %), 55,800,035 instructions |
-| QEMU patch footprint | 2 patches, 7 files, +935/−0, `target/` `tcg/` `accel/` `softmmu/` `vl.c` untouched |
+| QEMU patch footprint | 3 patches, 9 files, +2004/−0, `target/` `tcg/` `accel/` `softmmu/` `vl.c` untouched |
 
 ## How openvecu compares to other options
 
@@ -74,7 +74,7 @@ All options below run unmodified target ELF binaries. The table compares timing 
 | **QBox (libqemu) / `Xilinx/qemu` Remote-Port** | QEMU `-icount` flat by default; none | Full TLM-2.0 / SystemC (IRQ, DMA, time sync) | Heavy out-of-tree fork; BSD-3/MIT wrapper + GPL-2.0 QEMU | SoC/TLM-2.0 virtual platforms |
 | **Commercial Level 4 VDKs** (e.g. Synopsys, Cadence, vendor Fast Models) | Vendor-backed, up to cycle-approx./accurate; proprietary / NDA | Production TLM-2.0, CAN/Eth, tooling | N/A; expensive per seat, NDA | OEM sign-off and production virtual ECUs |
 | **Verilator RTL** | Cycle-exact ground truth (if RTL exists); exact | Native RTL / testbench | N/A; permissive | Open cores when trading speed for 100 % accuracy |
-| **openvecu** (this repo) | Unmodified ELF; datasheet 2-cursor fetch/exec (0.000 % PicoRV32, ≤0.162 % Ibex, ≤0.674 % non-divide Hazard3); explicit `[min, max]` bounds + hashed page refs | SystemC TLM-2.0 + SIL Kit bridge via minimal `rp_proxy` | 2 commits / +935 lines / 0 core edits; GPL-2.0-or-later QEMU side / Apache-2.0 tooling | Fast, open, timing-aware Level 4 vECUs and CI without NDAs |
+| **openvecu** (this repo) | Unmodified ELF; datasheet 2-cursor fetch/exec (0.000 % PicoRV32, ≤0.162 % Ibex, ≤0.674 % non-divide Hazard3); explicit `[min, max]` bounds + hashed page refs | SystemC TLM-2.0 + SIL Kit bridge via minimal `rp_proxy` | 3 commits / +2004 lines / 0 core edits; GPL-2.0-or-later QEMU side / Apache-2.0 tooling | Fast, open, timing-aware Level 4 vECUs and CI without NDAs |
 
 *Trade-offs at a glance:* `openvecu` is **not** trying to replace Renode's 800+ peripheral library, Verilator's cycle-exact RTL ground truth, or NDA-backed commercial VDKs for sign-off. It fills the gap between timing-blind open emulators and expensive commercial models when you want unmodified target binaries, transparent datasheet-backed timing with explicit uncertainty bounds, and closed-loop SystemC/SIL Kit co-simulation on mainline QEMU.
 
@@ -139,8 +139,9 @@ above.
 
 ```text
 Mainline QEMU 11.1.4 (GPL-2.0-or-later)
-  + patches/qemu-11.1.4/  : 2 commits, 7 files, +935/-0
+  + patches/qemu-11.1.4/  : 3 commits, 9 files, +2004/-0
   + 0 edits under target/ tcg/ accel/ softmmu/ vl.c
+  + hw/riscv/openvecu_generic.c: config+SVD skeleton machine (chip.cfg)
   │
   ├─ plugin/cyclemodel.c  (GPL-2.0-or-later, QEMU plugin API)
   │    exact cycle counter · datasheet rules · [fetch]/[bus] · min/max
@@ -192,16 +193,31 @@ a small `SysBusDevice` patch modeled on the `hw/riscv/virt.c` hunk in
 
 ### Tier 2: ISA is in QEMU, but the specific MCU/SoC memory map is not
 
-1. Clone the closest `hw/<arch>/` SoC as a new machine and wire a thin bootable
-   skeleton: CPU plus exact Flash/SRAM/TCM `MemoryRegion`s and the interrupt
-   controller (GIC, PLIC or CLIC).
-2. Add missing peripherals with `create_unimplemented_device()` and run with
-   `-d unimp,guest_errors` to catch unmapped accesses.
-3. Attach `hw/misc/rp_proxy.c` for external SystemC/Verilator/SIL Kit
-   peripherals.
-4. Register the machine in `Kconfig`, `meson.build`, and
-   `configs/devices/<arch>-softmmu/default.mak`, then add the timing TOML as in
-   Tier 1.
+For RISC-V chips, adding a new chip whose ISA already exists in QEMU can be
+pure configuration plus an SVD — no hand-written per-chip QEMU C code:
+
+1. Write or provide an SVD and a small board TOML (`name`, `arch`, `cpu`,
+   `core_model`, `hz`, memories, `plic`, `rp_proxy` vs `stub` lists).
+2. Run `python3 scripts/svd2vecu.py --svd <file.svd> --board <board.toml>
+   --out-dir <dir>` to emit `chip.toml`, strict flat `chip.cfg`, `regs.json`
+   and an `soc.toml` timing overlay skeleton; see
+   [`docs/chip_manifest.md`](docs/chip_manifest.md) for the schema and SVD
+   licensing hygiene.
+3. Boot `-M openvecu-generic,chip=<chip.cfg>[,rp-proxy-socket=<path>]`:
+   RAM/ROM/Flash stay local in QEMU, declared `rp_proxy` windows cross the
+   socket, and `stub` windows use `create_unimplemented_device()`.
+4. Use `scripts/svd_stub_peer.py` for register-level peripheral behavior from
+   `regs.json` (RO/RW/WO/W1C/write-once), or attach a real peer; validate
+   `soc.toml` with `scripts/tmc.py` and run
+   `bash scripts/test_generic_machine.sh` on the synthetic fixture.
+
+For other machines/ISAs, clone the closest `hw/<arch>/` SoC as a new machine
+and wire a thin bootable skeleton: CPU plus exact Flash/SRAM/TCM
+`MemoryRegion`s and the interrupt controller (GIC, PLIC or CLIC), then add
+missing peripherals with `create_unimplemented_device()`, attach
+`hw/misc/rp_proxy.c` for external peripheral models, register the machine in
+`Kconfig`/`meson.build`/`configs/devices/<arch>-softmmu/default.mak`, and add
+the timing TOML as in Tier 1.
 
 ### Tier 3: ISA is not in mainline QEMU yet
 
@@ -222,6 +238,7 @@ intervals unless calibrated against RTL or silicon.
 # Already-built workspace: 60-second tour
 bash scripts/demo_level4.sh        # flat pass vs. timed deadline overrun + speed probe
 bash scripts/test_rp_proxy.sh      # conformance: registers, bus error, IRQ, DMA, SYNC
+bash scripts/test_generic_machine.sh # SVD->config generic machine + stub/rp peers
 bash scripts/ci_fast.sh            # fast schema/provenance/tool/peer/patch checks
 bash scripts/run_checks.sh         # full regression: time control, sweeps, feature checks
 ```
@@ -327,6 +344,14 @@ cycles_min=<min> cycles_max=<max> cycles_driven=<driven>` and, when `rp=on`,
   DMA_WRITE into guest RAM, SYNC quantum alignment and SYNC delay, optional
   SystemC TLM-2.0 `b_transport` delay and optional SIL Kit node-boundary events,
   clean peer exit and socket removal.
+- **`python3 scripts/svd2vecu.py --svd <file> --board <board.toml> --out-dir
+  <dir>`** — generates `chip.toml`, strict flat `chip.cfg`, `regs.json` and
+  `soc.toml`; strips all SVD `<description>` prose by default
+  (`--keep-descriptions` is opt-in). **`scripts/svd_stub_peer.py`** serves
+  RO/RW/WO/W1C/write-once registers from `regs.json` over the Remote-Port
+  socket, and **`bash scripts/test_generic_machine.sh`** boots unmodified ELFs
+  on `-M openvecu-generic,chip=...` against the stub and `rp_peer` peers; see
+  [`docs/chip_manifest.md`](docs/chip_manifest.md).
 - **`bash scripts/run_checks.sh`** — full regression (time control, sweeps,
   feature checks, disassembly snapshot); `scripts/ci_fast.sh` is
   the fast, container-free subset used by CI.
@@ -432,9 +457,13 @@ a user's local working copy) and hashed page references, recomputing hashes of
 all word sequences on the cited page. The original quoted working output is
 not distributed, and vendor manual text is not in the repository or git
 history. `scripts/ci_fast.sh` exercises a synthetic quotation/redaction
-round-trip without vendor text. User-supplied datasheet extracts can be placed
-locally under `datasheets/` (ignored by git; see
-[`datasheets/README.md`](datasheets/README.md)).
+round-trip without vendor text and audits the working tree so no unexpected
+`.pdf`, `.xsd`, `.verbatim.*` or non-fixture `.svd` file is tracked; the only
+tracked SVD is the self-authored Apache-2.0
+`tests/fixtures/openvecu_demo.svd`. User-supplied datasheet extracts can be
+placed locally under `datasheets/` (ignored by git; see
+[`datasheets/README.md`](datasheets/README.md)); users are responsible for
+checking the license of any SVD they supply locally.
 
 ## Repository layout
 
@@ -445,19 +474,21 @@ Containerfile, .dockerignore    reproducible build image (SystemC/SIL Kit option
 .github/workflows/ci.yml   fast CI workflow invoking scripts/ci_fast.sh
 agents.md                  datasheet2timing agent specification (not modified)
 plugin/                    cyclemodel.c, rp_proxy_hooks.h, silkit_bridge.* (GPL-2.0-or-later)
-patches/qemu-11.1.4/       two-commit git format-patch series: hw/misc/rp_proxy.c + opt-in virt attachment (GPL)
+patches/qemu-11.1.4/       three-commit git format-patch series: hw/misc/rp_proxy.c, opt-in virt
+                           attachment, and hw/riscv/openvecu_generic.c (GPL)
 qemu-11.1.4/               local patched QEMU source (ignored; fetched by setup.sh)
 build-qemu/                local QEMU build (ignored)
 cosim/                     rp_wire.h, standalone rp_peer.c, SystemC TLM-2.0 sc_rp_peer.cpp,
                            silkit_monitor.cpp, CMakeLists.txt (Apache-2.0)
 silkit/                    optional legacy observe-only SIL Kit bridge + node publisher
 models/                    core/, soc/, flat.toml, stable wrappers
-fw/, fw_rp/                RISC-V and Remote-Port/demo bare-metal firmware
+fw/, fw_rp/                RISC-V and Remote-Port/demo bare-metal firmware (including svd_probe)
+tests/fixtures/            synthetic Apache-2.0 openvecu_demo.svd + board TOML
 rtl/, ibex_sim/, hazard3_sim/   Verilator harnesses for PicoRV32, Ibex and Hazard3
 datasheets/                local datasheet extraction notes (text not distributed)
-scripts/                   setup/build/check/sweep/bench/ci_fast/calibrate/diff/peer tests
+scripts/                   setup/build/check/sweep/bench/ci_fast/calibrate/diff/peer/svd2vecu tests
 docs/                      validation.md, engineering_findings.md, rp_proxy.md, timing_spec.md,
-                           qemu_rebase.md, research_options.md, demo_level4.gif
+                           chip_manifest.md, qemu_rebase.md, research_options.md, demo_level4.gif
 ```
 
 Docs: [`docs/validation.md`](docs/validation.md) (full measured log),
@@ -465,15 +496,17 @@ Docs: [`docs/validation.md`](docs/validation.md) (full measured log),
 and divide calibration findings),
 [`docs/rp_proxy.md`](docs/rp_proxy.md) (Remote-Port wire and timestamp
 contract), [`docs/timing_spec.md`](docs/timing_spec.md) (TOML schema and
-compiled `.tm` format), [`docs/qemu_rebase.md`](docs/qemu_rebase.md) (next-QEMU
-checklist), [`docs/research_options.md`](docs/research_options.md) (research
-notes).
+compiled `.tm` format), [`docs/chip_manifest.md`](docs/chip_manifest.md)
+(SVD/board-to-chip config and `openvecu-generic`),
+[`docs/qemu_rebase.md`](docs/qemu_rebase.md) (next-QEMU checklist),
+[`docs/research_options.md`](docs/research_options.md) (research notes).
 
 Key scripts: `setup.sh`, `run_checks.sh`, `ci_fast.sh`, `demo_level4.sh`,
-`test_rp_proxy.sh`, `bench_speed.sh`/`bench_speed.py`, `tmc.py`,
-`check_disasm.py`, `check_phase1.py`, `check_phase2.py`, `calibrate.py`,
-`diff_runs.py`, `elf_symbols.py`, `build_plugin.sh`, `build_cosim.sh`,
-`validate.sh`/`sweep.sh`/`equiv.sh`/`exit_check.sh`,
+`test_rp_proxy.sh`, `test_generic_machine.sh`, `svd2vecu.py`,
+`svd_stub_peer.py`, `check_svd2vecu.py`, `bench_speed.sh`/`bench_speed.py`,
+`tmc.py`, `check_disasm.py`, `check_phase1.py`, `check_phase2.py`,
+`calibrate.py`, `diff_runs.py`, `elf_symbols.py`, `build_plugin.sh`,
+`build_cosim.sh`, `validate.sh`/`sweep.sh`/`equiv.sh`/`exit_check.sh`,
 `check_sources.py`/`redact_sources.py`, `extract_pages.py`,
 `trace*.sh`/`coverage.sh`, `compare_silkit_timing.py`/`summarize_silkit_run.py`.
 
@@ -493,12 +526,17 @@ Per-file licences are in [`LICENSE.md`](LICENSE.md),
 - `plugin/cyclemodel.c`, `plugin/rp_proxy_hooks.h`,
   `plugin/silkit_bridge.{h,cpp}`: **GPL-2.0-or-later** (QEMU plugin API;
   follows QEMU's `ips.c` option/time-control pattern);
-- `patches/qemu-11.1.4/*` (including `hw/misc/rp_proxy.c`):
-  **GPL-2.0-or-later**;
+- `patches/qemu-11.1.4/*` (including `hw/misc/rp_proxy.c` and
+  `hw/riscv/openvecu_generic.c`): **GPL-2.0-or-later**;
 - `ibex_sim/ibex_wrap.sv`: **Apache-2.0**, copyright lowRISC contributors
   (adapted from Ibex);
 - `hazard3_sim/` (`hazard3_wrap.v`, `tb_hazard3.cpp`, `build_hazard3.sh`):
   **Apache-2.0**, thin harness around the fetched Hazard3 RTL;
+- `tests/fixtures/openvecu_demo.svd`,
+  `tests/fixtures/openvecu_demo_board.toml`, `scripts/svd2vecu.py`,
+  `scripts/svd_stub_peer.py`, `scripts/check_svd2vecu.py`,
+  `scripts/test_generic_machine.sh`, `fw_rp/svd_probe.c`: **Apache-2.0**
+  (synthetic fixture and original tooling; no vendor SVD or schema is tracked);
 - everything else (models, peers, firmware, scripts, docs,
   `docs/demo_level4.gif`, `Containerfile`, CI): **Apache-2.0**;
 - PicoRV32 RTL and its upstream license (ISC, Copyright Claire Xenia Wolf):
@@ -509,5 +547,9 @@ Per-file licences are in [`LICENSE.md`](LICENSE.md),
   description are in [`NOTICE`](NOTICE).
 
 QEMU, PicoRV32, Ibex, Hazard3, FuseSoC, SIL Kit and SystemC are fetched or
-installed separately, not distributed, and keep their own licenses. Canonical repository:
-<https://github.com/jrvrc/openvecu>.
+installed separately, not distributed, and keep their own licenses. Users are
+responsible for checking the license of any `.svd` they supply locally and
+should not publicly commit outputs derived from restricted/NDA SVDs. Canonical
+repository: <https://github.com/jrvrc/openvecu>.
+
+*Trademarks: RISC-V, Arm, Cortex, Raspberry Pi, Vector SIL Kit, AUTOSAR and other names are trademarks or registered trademarks of their respective owners; no endorsement is implied.*

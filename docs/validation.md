@@ -3,8 +3,8 @@
 # Validation log of the cycle-cost QEMU plugin (PicoRV32, Ibex, Hazard3, Level 4 Remote-Port)
 
 Date: 2026-12-12 (baseline through Level 4); 2027-01-01 (packaging and
-pre-release checks); 2027-01-02 (repository cleanup re-validation and Hazard3
-integration). This is the detailed log of how the repository's results were
+pre-release checks); 2027-01-02 (repository cleanup re-validation, Hazard3
+integration and SVD-to-config generic machine). This is the detailed log of how the repository's results were
 obtained; the README has the summary and usage instructions. Paths are relative
 to the repository root.
 
@@ -1375,4 +1375,118 @@ five points; Ibex sweep remains 0/0 +0.089 %, 1/0 0.000 %, 0/1 +0.082 %,
 vs. mnemonic PicoRV32 marker counts remain IDENTICAL; disassembly snapshot,
 Phase 1 and Phase 2 checks pass (Phase 2 now also checks the wildcard/
 penalty/dependent/on_prev pair directives and `branch_overlaps_data` JSON
-metadata). The untracked `docs/level4_vecu_agent.md` remains untouched.
+metadata).
+
+## SVD-to-config generic RISC-V machine (2027-01-02)
+
+Added the pure config + SVD path for RISC-V chips whose ISA already exists in
+QEMU, with zero hand-written per-chip QEMU model code:
+
+- `tests/fixtures/openvecu_demo.svd` is a 100% self-authored Apache-2.0
+  synthetic SVD (sha256
+  `533daf793264af15a0f8fe8a9f7f92fa2140482904fc1652f703e52b8e0f2546`)
+  describing the `fw_rp/` `RP` peripheral, a `SYSCTRL` block (RO/RW/WO/W1C/
+  write-once) inside the same 4 KiB window, and a `STUBREG` stub peripheral.
+  `tests/fixtures/openvecu_demo_board.toml` supplies the board metadata.
+- `scripts/svd2vecu.py` (stdlib XML `ElementTree` + TOML) emits deterministic
+  `chip.toml`, strict flat `chip.cfg`, `regs.json` and `soc.toml`; it strips
+  every `<description>` element from every output by default
+  (`--keep-descriptions` is opt-in), records the SVD SHA-256/license, rejects
+  overlapping regions, missing fields, invalid widths/offsets and unsupported
+  `derivedFrom`/clusters/`dim` with clean errors.
+- `scripts/svd_stub_peer.py` serves HELLO/READ/WRITE/SYNC over the Remote-Port
+  Unix socket from `regs.json`, returning reset values, ignoring RO writes,
+  handling WO reads (`zero` or `error`), write-once and `oneToClear` (W1C)
+  fields, and logging JSONL with symbolic peripheral/register and changed
+  bitfield names.
+- `fw_rp/svd_probe.c` is a normal bare-metal ELF (no QEMU markers/hooks) that
+  checks reset values and RO/RW/WO/W1C/write-once behavior on `SYSCTRL` plus
+  `RP` ID/scratch through the generic machine.
+- `patches/qemu-11.1.4/0003-hw-riscv-add-config-driven-openvecu-generic-skeleton.patch`
+  adds only `hw/riscv/openvecu_generic.c`, `hw/riscv/Kconfig` (+10) and
+  `hw/riscv/meson.build` (+1). Patches 0001 and 0002 are unchanged. The
+  machine `-M openvecu-generic,chip=<chip.cfg>[,rp-proxy-socket=<path>]`
+  creates a one-hart RISC-V CPU, configured RAM/ROM/Flash regions (local to
+  QEMU), SiFive PLIC, SiFive test finisher, 16550 UART, optional `rp_proxy`
+  window, and `create_unimplemented_device()` stub windows, with strict
+  bounded `chip.cfg` parsing and per-line `error_setg()` diagnostics. Its
+  init/boot pattern preserves the QEMU `hw/riscv/virt.c` copyright header
+  (SiFive, 2017) under GPL-2.0-or-later.
+- `scripts/check_svd2vecu.py` (in `ci_fast.sh`) checks artifacts, zero
+  default description leaks, `--keep-descriptions`, `tmc.py` on generated
+  `soc.toml`, negative inputs, stub peer RO/RW/WO/W1C/write-once unit logic
+  and a Unix-socket protocol smoke test.
+- `scripts/test_generic_machine.sh` boots `svd_probe.elf` against
+  `svd_stub_peer` and unmodified `fw_rp/rp_test.elf` against `rp_peer` on the
+  generated memory map, then checks a malformed `chip.cfg` is rejected.
+- `scripts/ci_fast.sh` now starts with a green-only tracked-file audit: it
+  fails if any `.pdf`, `.xsd`, `.verbatim.*` or non-fixture `.svd` is present.
+  `NOTICE`, `LICENSE.md` and `README.md` carry the updated licensing notes,
+  synthetic-SVD statement and one-line trademark disclaimer; no vendor SVD or
+  Arm/CMSIS schema is tracked.
+
+Validation results (`bash scripts/ci_fast.sh`, exit 0):
+
+```text
+== [1/9] green-only tracked-file audit (pdf/xsd/verbatim/svd)
+green-only files: ok (121 paths; only tests/fixtures/openvecu_demo.svd allowed)
+== [2/9] Python syntax (py_compile)
+py_compile: ok (17 files)
+== [3/9] tmc.py schema: all models, core/soc extends, conflict params
+tmc: ok (13 shipped models + synthetic extends/conflict checks)
+== [4/9] check_sources.py + redact_sources.py round-trip
+sources/redact: ok (quotes checked, redacted, re-checked, bad quote rejected)
+== [5/9] diff_runs.py + calibrate.py unit/smoke checks
+diff_runs/calibrate: ok (text/folded/trace diff + residual flagging)
+== [6/9] rp_wire.h / standalone rp_peer build + protocol smoke
+rp peer smoke: ok (HELLO/READ/WRITE/SYNC, clean shutdown)
+== [7/9] svd2vecu.py + svd_stub_peer.py checks (no QEMU)
+svd2vecu: ok (artifacts, stripper, tmc overlay, negatives, stub peer RO/RW/WO/W1C/write-once)
+== [8/9] QEMU patch series: forbidden paths + diffstat
+patches: 3 patches, 9 files, +2004/-0; forbidden paths: NONE
+== [9/9] QEMU disassembly snapshot
+riscv: ok (21 instructions)
+ci_fast: OK
+```
+
+Other required runs, all exit 0:
+
+```text
+bash scripts/run_checks.sh: PicoRV32 0/0,1/0,0/1,2/3,4/4 = 0.000 %/0.000 %;
+  Ibex 0/0 +0.089 % (worst 1.625 %), 1/0 0.000 %, 0/1 +0.082 %, 2/3 -0.015 %
+  (worst 0.162 %), 4/4 -0.001 % (worst 0.011 %); Hazard3 0/0 -0.113 %, 1/0
+  -0.116 %, 0/1 -0.103 %, 2/3 -0.005 %, 4/4 -0.047 %; encoding/mnemonic
+  IDENTICAL; riscv: ok (21 instructions); phase1: ok; phase2: ok
+
+bash scripts/test_rp_proxy.sh: base: ok total=12780 insns=3116 syncs=25
+  reads=17 writes=16; delay: ok requests=33 plugin_delay=1650; sync: ok
+  syncs=30 sync_delay_total=210; systemc: ok requests=33 plugin_delay=330;
+  SILKIT_MONITOR events=8 expected=5; test_rp_proxy: OK
+
+bash scripts/test_generic_machine.sh: stub-peer: ok events=38 symbolic
+  SYSCTRL RO/RW/WO/W1C/write-once verified; rp_peer: ok events=41 RP_TEST
+  PASS; malformed chip.cfg rejected cleanly; test_generic_machine: OK
+
+bash scripts/demo_level4.sh: flat RT_DEMO PASS cycle=0xd941 (55883 cycles);
+  timed deadline_overrun at exact cycle 0x6c64 (27748 = 277480 ns); speed
+  probe 3.187 s simulated in 1.437 s wall (2.22x); demo_level4: OK
+```
+
+Patch series verification:
+
+```text
+git apply --stat patches/qemu-11.1.4/*.patch:
+  3 patches, 9 files, +2004/-0; forbidden target/ tcg/ accel/ softmmu/ vl.c: NONE
+fresh detached worktree of qemu-11.1.4-base + git am patches/qemu-11.1.4/*.patch:
+  git am rc=0; 3 commits applied cleanly
+```
+
+Remaining limitations of this addition: one hart only; RISC-V skeleton only
+(other ISA families are future work); fixed 16550 UART/PLIC/SiFive-test
+address blocks and no device tree/CLINT/ACLINT models; `rp_proxy` is one 4 KiB
+window with one IRQ line; `svd_stub_peer.py` serves one connection without
+interrupt/DMA emulation; the SVD subset rejects `derivedFrom`, clusters, `dim`
+arrays, 64-bit registers and modified-write modes other than `oneToClear`;
+there is no cycle-timing comparison for the generic machine (the timing overlay
+is a `soc.toml` skeleton validated by `tmc.py`, with wait states marked
+`assumed = true`); no QEMU core files were modified.

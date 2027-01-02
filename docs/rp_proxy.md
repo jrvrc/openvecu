@@ -225,12 +225,17 @@ On a fresh tree `bash scripts/setup.sh qemu` downloads QEMU 11.1.4, initialises
 a local git baseline and applies `patches/qemu-11.1.4/*.patch` with `git am`
 automatically before configuring/building.
 
-Rebuild only the two existing targets in the configured build directory:
+Rebuild only the existing targets in the configured build directory:
 
 ```bash
 ninja -C build-qemu qemu-system-riscv32
 bash scripts/build_plugin.sh
 ```
+
+Patch 0003 also adds the config-driven `openvecu-generic` machine, which maps
+the same `rp_proxy` `SysBusDevice` at the 4 KiB window configured in
+`chip.cfg` (`-M openvecu-generic,chip=<path>[,rp-proxy-socket=<path>]`); see
+[`docs/chip_manifest.md`](chip_manifest.md).
 
 The external peers are built by `scripts/build_cosim.sh` (CMake):
 

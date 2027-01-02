@@ -73,8 +73,9 @@ stage_qemu() {
         tar xf "qemu-$QEMU_VERSION.tar.xz"
     fi
     local patchdir="$ROOT/patches/qemu-$QEMU_VERSION"
-    if [ -d "$patchdir" ] && [ ! -f "qemu-$QEMU_VERSION/hw/misc/rp_proxy.c" ]; then
-        echo "applying $patchdir/*.patch via git am"
+    if [ -d "$patchdir" ] && {
+        [ ! -f "qemu-$QEMU_VERSION/hw/misc/rp_proxy.c" ] ||
+        [ ! -f "qemu-$QEMU_VERSION/hw/riscv/openvecu_generic.c" ]; }; then
         (
             cd "qemu-$QEMU_VERSION"
             if [ ! -d .git ]; then
@@ -84,7 +85,13 @@ stage_qemu() {
                 git add -A
                 git commit -qm "QEMU $QEMU_VERSION baseline"
             fi
-            git am "$patchdir/"*.patch
+            if [ ! -f hw/misc/rp_proxy.c ]; then
+                echo "applying $patchdir/*.patch via git am"
+                git am "$patchdir/"*.patch
+            elif [ ! -f hw/riscv/openvecu_generic.c ]; then
+                echo "applying $patchdir/0003-*.patch via git am"
+                git am "$patchdir/0003-"*.patch
+            fi
         )
     fi
     mkdir -p build-qemu

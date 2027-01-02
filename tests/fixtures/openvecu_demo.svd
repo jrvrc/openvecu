@@ -1,0 +1,631 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 jrvrc
+  SPDX-License-Identifier: Apache-2.0
+
+  Synthetic, self-authored demo SVD for openvecu. It describes the register
+  map used by fw_rp/ plus a small SYSCTRL block and a stub block. All
+  description text is intentionally marked so tests can verify that
+  scripts/svd2vecu.py strips prose by default.
+-->
+<device schemaVersion="1.3">
+  <name>OPENVECU_DEMO</name>
+  <version>1.0</version>
+  <description>OPENVECU_PROSE_SENTINEL device description for the synthetic openvecu demo chip.</description>
+  <addressUnitBits>8</addressUnitBits>
+  <width>32</width>
+  <peripherals>
+    <peripheral>
+      <name>RP</name>
+      <description>OPENVECU_PROSE_SENTINEL Remote-Port demo peripheral description.</description>
+      <baseAddress>0x10002000</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x400</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <interrupt>
+        <name>RP_IRQ</name>
+        <description>OPENVECU_PROSE_SENTINEL Remote-Port interrupt line description.</description>
+        <value>12</value>
+      </interrupt>
+      <registers>
+        <register>
+          <name>ID</name>
+          <description>OPENVECU_PROSE_SENTINEL Identification register description.</description>
+          <addressOffset>0x00</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x52500001</resetValue>
+          <fields>
+            <field>
+              <name>VERSION</name>
+              <description>OPENVECU_PROSE_SENTINEL Version field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x01</resetValue>
+            </field>
+            <field>
+              <name>REVISION</name>
+              <description>OPENVECU_PROSE_SENTINEL Revision field description.</description>
+              <bitOffset>8</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00</resetValue>
+            </field>
+            <field>
+              <name>FAMILY</name>
+              <description>OPENVECU_PROSE_SENTINEL Family field description.</description>
+              <bitOffset>16</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x50</resetValue>
+            </field>
+            <field>
+              <name>SCHEME</name>
+              <description>OPENVECU_PROSE_SENTINEL Scheme field description.</description>
+              <bitOffset>24</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x52</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>SCRATCH</name>
+          <description>OPENVECU_PROSE_SENTINEL Scratch register description.</description>
+          <addressOffset>0x04</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>DATA</name>
+              <description>OPENVECU_PROSE_SENTINEL Scratch data field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-write</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>STATUS</name>
+          <description>OPENVECU_PROSE_SENTINEL Status register description.</description>
+          <addressOffset>0x08</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>IRQ</name>
+              <description>OPENVECU_PROSE_SENTINEL IRQ status field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-only</access>
+              <resetValue>0</resetValue>
+            </field>
+            <field>
+              <name>TIMER_PENDING</name>
+              <description>OPENVECU_PROSE_SENTINEL Timer pending field description.</description>
+              <bitOffset>1</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-only</access>
+              <resetValue>0</resetValue>
+            </field>
+            <field>
+              <name>WATCHDOG_EXPIRED</name>
+              <description>OPENVECU_PROSE_SENTINEL Watchdog expired field description.</description>
+              <bitOffset>2</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CYCLE_LO</name>
+          <description>OPENVECU_PROSE_SENTINEL Cycle low register description.</description>
+          <addressOffset>0x0c</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>VALUE</name>
+              <description>OPENVECU_PROSE_SENTINEL Cycle low value field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>CYCLE_HI</name>
+          <description>OPENVECU_PROSE_SENTINEL Cycle high register description.</description>
+          <addressOffset>0x10</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>VALUE</name>
+              <description>OPENVECU_PROSE_SENTINEL Cycle high value field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>ERROR_COUNT</name>
+          <description>OPENVECU_PROSE_SENTINEL Error count register description.</description>
+          <addressOffset>0x14</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>COUNT</name>
+              <description>OPENVECU_PROSE_SENTINEL Error count field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IRQ_RAISE</name>
+          <description>OPENVECU_PROSE_SENTINEL IRQ raise register description.</description>
+          <addressOffset>0x18</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>ASSERT</name>
+              <description>OPENVECU_PROSE_SENTINEL IRQ assert field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IRQ_ACK</name>
+          <description>OPENVECU_PROSE_SENTINEL IRQ acknowledge register description.</description>
+          <addressOffset>0x1c</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>ACK</name>
+              <description>OPENVECU_PROSE_SENTINEL IRQ acknowledge field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>TIMER_START</name>
+          <description>OPENVECU_PROSE_SENTINEL Timer start register description.</description>
+          <addressOffset>0x20</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>CYCLES</name>
+              <description>OPENVECU_PROSE_SENTINEL Timer cycles field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>write-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>WATCHDOG_KICK</name>
+          <description>OPENVECU_PROSE_SENTINEL Watchdog kick register description.</description>
+          <addressOffset>0x24</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>KICK</name>
+              <description>OPENVECU_PROSE_SENTINEL Watchdog kick field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DMA_ADDR</name>
+          <description>OPENVECU_PROSE_SENTINEL DMA address register description.</description>
+          <addressOffset>0x28</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>ADDR</name>
+              <description>OPENVECU_PROSE_SENTINEL DMA address field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>write-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DMA_LEN</name>
+          <description>OPENVECU_PROSE_SENTINEL DMA length register description.</description>
+          <addressOffset>0x2c</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>LEN</name>
+              <description>OPENVECU_PROSE_SENTINEL DMA length field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>16</bitWidth>
+              <access>write-only</access>
+              <resetValue>0x0000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DMA_CMD</name>
+          <description>OPENVECU_PROSE_SENTINEL DMA command register description.</description>
+          <addressOffset>0x30</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>CMD</name>
+              <description>OPENVECU_PROSE_SENTINEL DMA command field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>2</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>DMA_RESULT</name>
+          <description>OPENVECU_PROSE_SENTINEL DMA result register description.</description>
+          <addressOffset>0x34</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>RESULT</name>
+              <description>OPENVECU_PROSE_SENTINEL DMA result field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>LAST_CYCLE_LO</name>
+          <description>OPENVECU_PROSE_SENTINEL Last event cycle low register description.</description>
+          <addressOffset>0x38</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>VALUE</name>
+              <description>OPENVECU_PROSE_SENTINEL Last event cycle low field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>LAST_CYCLE_HI</name>
+          <description>OPENVECU_PROSE_SENTINEL Last event cycle high register description.</description>
+          <addressOffset>0x3c</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>VALUE</name>
+              <description>OPENVECU_PROSE_SENTINEL Last event cycle high field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>SYSCTRL</name>
+      <description>OPENVECU_PROSE_SENTINEL System-control demo block description.</description>
+      <baseAddress>0x10002400</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x100</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CTRL</name>
+          <description>OPENVECU_PROSE_SENTINEL Control register description.</description>
+          <addressOffset>0x00</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000001</resetValue>
+          <fields>
+            <field>
+              <name>ENABLE</name>
+              <description>OPENVECU_PROSE_SENTINEL Enable field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>1</resetValue>
+            </field>
+            <field>
+              <name>MODE</name>
+              <description>OPENVECU_PROSE_SENTINEL Mode field description.</description>
+              <bitOffset>1</bitOffset>
+              <bitWidth>2</bitWidth>
+              <access>read-write</access>
+              <resetValue>0</resetValue>
+            </field>
+            <field>
+              <name>IRQ_EN</name>
+              <description>OPENVECU_PROSE_SENTINEL Interrupt enable field description.</description>
+              <bitOffset>3</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>STATUS</name>
+          <description>OPENVECU_PROSE_SENTINEL Read-only status register description.</description>
+          <addressOffset>0x04</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00000005</resetValue>
+          <fields>
+            <field>
+              <name>READY</name>
+              <description>OPENVECU_PROSE_SENTINEL Ready field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-only</access>
+              <resetValue>1</resetValue>
+            </field>
+            <field>
+              <name>LOCKED</name>
+              <description>OPENVECU_PROSE_SENTINEL Locked field description.</description>
+              <bitOffset>1</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-only</access>
+              <resetValue>0</resetValue>
+            </field>
+            <field>
+              <name>FAULT</name>
+              <description>OPENVECU_PROSE_SENTINEL Fault field description.</description>
+              <bitOffset>2</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-only</access>
+              <resetValue>1</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IRQ_STATUS</name>
+          <description>OPENVECU_PROSE_SENTINEL Write-one-to-clear interrupt status description.</description>
+          <addressOffset>0x08</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <modifiedWriteValues>oneToClear</modifiedWriteValues>
+          <resetValue>0x00000003</resetValue>
+          <fields>
+            <field>
+              <name>OVERFLOW</name>
+              <description>OPENVECU_PROSE_SENTINEL Overflow field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>1</resetValue>
+            </field>
+            <field>
+              <name>TIMEOUT</name>
+              <description>OPENVECU_PROSE_SENTINEL Timeout field description.</description>
+              <bitOffset>1</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>1</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>IRQ_ENABLE</name>
+          <description>OPENVECU_PROSE_SENTINEL Interrupt enable register description.</description>
+          <addressOffset>0x0c</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>OVERFLOW_EN</name>
+              <description>OPENVECU_PROSE_SENTINEL Overflow enable field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>0</resetValue>
+            </field>
+            <field>
+              <name>TIMEOUT_EN</name>
+              <description>OPENVECU_PROSE_SENTINEL Timeout enable field description.</description>
+              <bitOffset>1</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>read-write</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>COMMAND</name>
+          <description>OPENVECU_PROSE_SENTINEL Write-only command register description.</description>
+          <addressOffset>0x10</addressOffset>
+          <size>32</size>
+          <access>write-only</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>TRIGGER</name>
+              <description>OPENVECU_PROSE_SENTINEL Trigger command field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+            <field>
+              <name>RESET</name>
+              <description>OPENVECU_PROSE_SENTINEL Reset command field description.</description>
+              <bitOffset>1</bitOffset>
+              <bitWidth>1</bitWidth>
+              <access>write-only</access>
+              <resetValue>0</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>COUNTER</name>
+          <description>OPENVECU_PROSE_SENTINEL Counter register description.</description>
+          <addressOffset>0x14</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>COUNT</name>
+              <description>OPENVECU_PROSE_SENTINEL Count field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>16</bitWidth>
+              <access>read-write</access>
+              <resetValue>0x0000</resetValue>
+            </field>
+            <field>
+              <name>PRESCALE</name>
+              <description>OPENVECU_PROSE_SENTINEL Prescale field description.</description>
+              <bitOffset>16</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-write</access>
+              <resetValue>0x00</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>LOCK_KEY</name>
+          <description>OPENVECU_PROSE_SENTINEL Write-once key register description.</description>
+          <addressOffset>0x18</addressOffset>
+          <size>32</size>
+          <access>writeOnce</access>
+          <resetValue>0x00000000</resetValue>
+          <fields>
+            <field>
+              <name>KEY</name>
+              <description>OPENVECU_PROSE_SENTINEL Key field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>writeOnce</access>
+              <resetValue>0x00000000</resetValue>
+            </field>
+          </fields>
+        </register>
+        <register>
+          <name>VERSION</name>
+          <description>OPENVECU_PROSE_SENTINEL Version register description.</description>
+          <addressOffset>0x1c</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x00010203</resetValue>
+          <fields>
+            <field>
+              <name>PATCH</name>
+              <description>OPENVECU_PROSE_SENTINEL Patch field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x03</resetValue>
+            </field>
+            <field>
+              <name>MINOR</name>
+              <description>OPENVECU_PROSE_SENTINEL Minor field description.</description>
+              <bitOffset>8</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x02</resetValue>
+            </field>
+            <field>
+              <name>MAJOR</name>
+              <description>OPENVECU_PROSE_SENTINEL Major field description.</description>
+              <bitOffset>16</bitOffset>
+              <bitWidth>8</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x01</resetValue>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>STUBREG</name>
+      <description>OPENVECU_PROSE_SENTINEL Unimplemented stub peripheral description.</description>
+      <baseAddress>0x10004000</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x1000</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>ID</name>
+          <description>OPENVECU_PROSE_SENTINEL Stub identification register description.</description>
+          <addressOffset>0x00</addressOffset>
+          <size>32</size>
+          <access>read-only</access>
+          <resetValue>0x53544201</resetValue>
+          <fields>
+            <field>
+              <name>VALUE</name>
+              <description>OPENVECU_PROSE_SENTINEL Stub value field description.</description>
+              <bitOffset>0</bitOffset>
+              <bitWidth>32</bitWidth>
+              <access>read-only</access>
+              <resetValue>0x53544201</resetValue>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>

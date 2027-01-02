@@ -2,11 +2,13 @@
 
 Copyright (c) 2026 jrvrc. SPDX-License-Identifier: Apache-2.0.
 
-The QEMU-side change is intentionally tiny and isolated: two `git format-patch`
-commits in `patches/qemu-11.1.4/` adding `hw/misc/rp_proxy.c` plus an opt-in
-`virt` machine property.  Nothing under `target/`, `tcg/`, `accel/`, `softmmu/`
-or `vl.c` is modified.  Use this checklist when moving to the next QEMU release
-(for example 11.2 or 12.0).
+The QEMU-side change is intentionally small and isolated: three
+`git format-patch` commits in `patches/qemu-11.1.4/` adding
+`hw/misc/rp_proxy.c`, an opt-in `virt` machine property, and the
+config-driven `hw/riscv/openvecu_generic.c` skeleton machine (with its
+`hw/riscv/Kconfig` and `hw/riscv/meson.build` entries).  Nothing under
+`target/`, `tcg/`, `accel/`, `softmmu/` or `vl.c` is modified.  Use this
+checklist when moving to the next QEMU release (for example 11.2 or 12.0).
 
 ## 1. Prepare the new baseline
 
@@ -27,8 +29,9 @@ or `vl.c` is modified.  Use this checklist when moving to the next QEMU release
 - [ ] If `git am` conflicts, resolve only in the files the series already
       touches: `hw/misc/rp_proxy.c`, `include/hw/misc/rp_proxy.h`,
       `hw/misc/Kconfig`, `hw/misc/meson.build`, `hw/riscv/virt.c`,
-      `hw/riscv/Kconfig`, `include/hw/riscv/virt.h`.  Do **not** patch core
-      execution files.
+      `hw/riscv/Kconfig`, `include/hw/riscv/virt.h`,
+      `hw/riscv/openvecu_generic.c`, `hw/riscv/meson.build`.  Do **not**
+      patch core execution files.
 - [ ] If APIs changed (memory-region attrs, QOM/device properties, bottom
       halves, `qemu_irq`, PLIC wiring, object finalize/exit notifier, plugin
       symbol lookup), adapt the device/machine wiring in those files only.
@@ -45,7 +48,8 @@ or `vl.c` is modified.  Use this checklist when moving to the next QEMU release
       # expected: no output
       ```
 - [ ] Print the diffstat (`git diff --stat <base>..HEAD`) and confirm it still
-      looks like the small `hw/misc` + `virt` attachment.
+      looks like the small `hw/misc` + `virt` + generic skeleton machine
+      series.
 - [ ] Confirm `bash scripts/ci_fast.sh` reports the patch series forbidden
       paths as `NONE`.
 
@@ -66,13 +70,14 @@ or `vl.c` is modified.  Use this checklist when moving to the next QEMU release
         disassembly-text changes must be inspected with `--show-actual` and
         timing regexes/golden snapshots updated deliberately, not silently)
       - [ ] `bash scripts/test_rp_proxy.sh`
+      - [ ] `bash scripts/test_generic_machine.sh`
       - [ ] `bash scripts/demo_level4.sh`
       - [ ] `bash scripts/bench_speed.sh --mode steady`
 - [ ] Confirm clean shutdown: peers exit, no stale `.sock` files, exit status
       matches the guest finisher.
-- [ ] Update `README.md`, `docs/rp_proxy.md`, `docs/validation.md` and
-      `scripts/check_disasm.py`'s pinned-version comment with the new QEMU
-      version and exact measured results.
+- [ ] Update `README.md`, `docs/rp_proxy.md`, `docs/chip_manifest.md`,
+      `docs/validation.md` and `scripts/check_disasm.py`'s pinned-version
+      comment with the new QEMU version and exact measured results.
 
 ## 5. Done criteria
 
